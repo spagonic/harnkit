@@ -597,7 +597,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification.")
         parts.append("- **Observability & Structured Logging (Mandatory)**: every existing and new script in `scripts/` MUST use `scripts/ai_kit_log.py` (`run_logged`) to emit uniform NDJSON logs (`~/.ai-kit-logs/ai-kit.jsonl`, Datadog/Vector-ready); inspect/purge via `ai-kit observability`.")
         parts.append("- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py`, no `shell=True`, `127.0.0.1` binding for local Web UIs, atomic writes).")
-        parts.append("- **Unified command `/ai-kit <command>`**: when the user writes `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `digest`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/ai-kit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\ai-kit\\scripts\\ai_kit.py`).")
+        parts.append("- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
         parts.append("")
         parts.append("")
 
@@ -614,7 +614,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append("### Session Start Workflow (\"SESSION START\" / \"INIZIO SESSIONE\")")
             parts.append("When the user says `\"SESSION START\"` or `\"INIZIO SESSIONE\"`, run directly:")
             init_idx = 1
-            parts.append(f"{init_idx}. Check AI-KIT version (12h TTL): `python3 ~/.agents/skills/ai-kit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\ai-kit\\scripts\\self_update.py`); if `update_available` or `workspace_outdated`, inform the user and offer update.")
+            parts.append(f"{init_idx}. Check HARNKIT version (12h TTL): `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` or `workspace_outdated`, inform the user and offer update.")
             init_idx += 1
             if cfg.get("enable_ltm", True):
                 parts.append(f"{init_idx}. Read `ltm/runtime/last-recall.md` and `ltm/runtime/active-context.json`, or run `python ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.")
@@ -670,7 +670,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
     parts.append("- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite).")
     parts.append("- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `scripts/` DEVE usare `scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON uniformi (`~/.ai-kit-logs/ai-kit.jsonl`, compatibili Datadog/Vector); ispezione/ricerca/purge via `ai-kit observability`.")
     parts.append("- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py`, nessuna chiamata `shell=True`, binding solo `127.0.0.1` per Web UI locali, scritture atomiche).")
-    parts.append("- **Comando unico `/ai-kit <comando>`**: se l'utente scrive `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `digest`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/ai-kit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\ai-kit\\scripts\\ai_kit.py`).")
+    parts.append("- **Comando unico `/harnkit <comando>`** *(alias `/ai-kit` attivo)*: se l'utente scrive `/harnkit <comando>` o `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/harnkit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
     parts.append("")
     parts.append("")
 
@@ -687,7 +687,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("### Workflow di inizio sessione (\"SESSION START\" / \"INIZIO SESSIONE\")")
         parts.append("Quando l'utente dice `\"SESSION START\"` o `\"INIZIO SESSIONE\"`, esegui direttamente:")
         init_idx = 1
-        parts.append(f"{init_idx}. Check versione AI-KIT (TTL 12h): `python ~/.agents/skills/ai-kit/scripts/self_update.py --check --project . --ttl-hours 12` (su Windows PowerShell `$env:USERPROFILE\\.agents\\skills\\ai-kit\\scripts\\self_update.py`); se `update_available` o `workspace_outdated`, informa l'utente e proponi update (wizard `-i` se `requires_wizard=true`, scelta tra tutti i workspace o singolo progetto).")
+        parts.append(f"{init_idx}. Check versione HARNKIT (TTL 12h): `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (su Windows PowerShell `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` o `workspace_outdated`, informa l'utente e proponi update (wizard `-i` se `requires_wizard=true`, scelta tra tutti i workspace o singolo progetto).")
         init_idx += 1
         if cfg.get("enable_ltm", True):
             parts.append(f"{init_idx}. Leggi `ltm/runtime/last-recall.md` e `ltm/runtime/active-context.json`, oppure esegui `python ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.")
@@ -828,7 +828,7 @@ Istruzioni condivise per qualsiasi AI coding agent/harness ({', '.join(cfg.get('
         (cmd_dir / "ai-kit.md").write_text(
             "Run the unified AI-KIT dispatcher for `$ARGUMENTS`:\n\n"
             "```bash\n"
-            'python3 "$HOME/.agents/skills/ai-kit/scripts/ai_kit.py" $ARGUMENTS\n'
+            'python3 "$HOME/.agents/skills/harnkit/scripts/ai_kit.py" $ARGUMENTS\n'
             "```\n",
             encoding="utf-8",
         )

@@ -1,5 +1,5 @@
 ---
-name: ai-kit
+name: harnkit
 description: >-
   Make any project harness-independent (Antigravity, Claude Code, GitHub Copilot,
   Codex, Kiro, Cursor) with AGENTS.md, cross-harness wrappers, universal docs/,

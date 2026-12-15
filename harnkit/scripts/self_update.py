@@ -66,23 +66,26 @@ UPGRADE_NOTES: list[dict[str, Any]] = [
 
 
 def parse_local_version(skills_root: Path) -> str:
-    setup_py = skills_root / "ai-kit" / "scripts" / "ai_kit_setup.py"
-    if not setup_py.is_file():
-        return "0.0.0"
-    text = setup_py.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r'^AI_KIT_VERSION\s*=\s*"([^"]+)"', text, re.MULTILINE)
-    return m.group(1) if m else "0.0.0"
+    for folder in ("harnkit", "ai-kit"):
+        setup_py = skills_root / folder / "scripts" / "ai_kit_setup.py"
+        if setup_py.is_file():
+            text = setup_py.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r'^AI_KIT_VERSION\s*=\s*"([^"]+)"', text, re.MULTILINE)
+            if m:
+                return m.group(1)
+    return "0.0.0"
 
 
 def read_installed_meta(skills_root: Path) -> dict[str, Any]:
-    meta_path = skills_root / "ai-kit" / RELEASE_FILE
-    if meta_path.is_file():
-        try:
-            data = json.loads(meta_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except json.JSONDecodeError:
-            pass
+    for folder in ("harnkit", "ai-kit"):
+        meta_path = skills_root / folder / RELEASE_FILE
+        if meta_path.is_file():
+            try:
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except json.JSONDecodeError:
+                pass
     return {}
 
 
@@ -102,8 +105,8 @@ def fetch_remote_info(
     base_url: str = "",
 ) -> dict[str, Any]:
     if base_url:
-        raw_setup_url = f"{base_url.rstrip('/')}/ai-kit/scripts/ai_kit_setup.py"
-        zip_url = f"{base_url.rstrip('/')}/dist/ai-kit.zip"
+        raw_setup_url = f"{base_url.rstrip('/')}/harnkit/scripts/ai_kit_setup.py"
+        zip_url = f"{base_url.rstrip('/')}/dist/harnkit.zip"
         meta_url = f"{base_url.rstrip('/')}/release.json"
         remote_sha = ""
         try:
@@ -120,8 +123,8 @@ def fetch_remote_info(
         except Exception:
             pass
         ref = remote_sha or branch
-        raw_setup_url = f"https://raw.githubusercontent.com/{repo}/{ref}/ai-kit/scripts/ai_kit_setup.py"
-        zip_url = f"https://github.com/{repo}/raw/{ref}/dist/ai-kit.zip"
+        raw_setup_url = f"https://raw.githubusercontent.com/{repo}/{ref}/harnkit/scripts/ai_kit_setup.py"
+        zip_url = f"https://github.com/{repo}/raw/{ref}/dist/harnkit.zip"
 
     setup_text = http_get_bytes(raw_setup_url, token).decode("utf-8", errors="replace")
     m = re.search(r'^AI_KIT_VERSION\s*=\s*"([^"]+)"', setup_text, re.MULTILINE)
@@ -208,7 +211,7 @@ def discover_projects(projects: list[Path], scan_dir: Path | None) -> list[Path]
 
 
 def _write_release_meta(skills_root: Path, updates: dict[str, Any]) -> None:
-    meta_path = skills_root / "ai-kit" / RELEASE_FILE
+    meta_path = skills_root / "harnkit" / RELEASE_FILE
     if not meta_path.parent.is_dir():
         return
     meta = read_installed_meta(skills_root)
@@ -300,7 +303,7 @@ def check_for_updates(
 
 
 def backup_skills(skills_root: Path) -> str | None:
-    targets = [skills_root / name for name in ("ai-kit", "caveman", "team-memory-mcp") if (skills_root / name).exists()]
+    targets = [skills_root / name for name in ("harnkit", "ai-kit", "caveman", "team-memory-mcp") if (skills_root / name).exists()]
     if not targets:
         return None
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -345,7 +348,7 @@ def apply_update(skills_root: Path, zip_url: str, remote_version: str, remote_sh
                         os.chmod(extracted, (mode or 0o644) | 0o111)
 
             updated_dirs: list[str] = []
-            for folder in ("ai-kit", "caveman", "team-memory-mcp"):
+            for folder in ("harnkit", "ai-kit", "caveman", "team-memory-mcp"):
                 src = staging / folder
                 if src.is_dir():
                     dest = skills_root / folder
@@ -363,13 +366,11 @@ def apply_update(skills_root: Path, zip_url: str, remote_version: str, remote_sh
             parts.append(int(p))
         return tuple(parts) if parts else (0,)
 
-    # Ensure harnkit global skill mirror exists alongside ai-kit
+    # If upgrading from legacy ai-kit folder, remove stale ai-kit copy once harnkit is installed
     ak_dest = skills_root / "ai-kit"
     hk_dest = skills_root / "harnkit"
-    if ak_dest.is_dir():
-        if hk_dest.exists():
-            shutil.rmtree(hk_dest)
-        shutil.copytree(ak_dest, hk_dest)
+    if hk_dest.is_dir() and ak_dest.is_dir():
+        shutil.rmtree(ak_dest, ignore_errors=True)
 
     new_version = parse_local_version(skills_root) or remote_version
     meta = {
@@ -440,8 +441,11 @@ def upgrade_projects(
 ) -> list[dict[str, Any]]:
     targets = discover_projects(projects, scan_dir)
     global_ver = parse_local_version(skills_root)
-    setup_py = skills_root / "ai-kit" / "scripts" / "ai_kit_setup.py"
-    check_py = skills_root / "ai-kit" / "scripts" / "check_install.py"
+    skill_dir = skills_root / "harnkit"
+    if not skill_dir.is_dir():
+        skill_dir = skills_root / "ai-kit"
+    setup_py = skill_dir / "scripts" / "ai_kit_setup.py"
+    check_py = skill_dir / "scripts" / "check_install.py"
     results: list[dict[str, Any]] = []
     for proj in targets:
         ws = workspace_status(proj, global_ver)

@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $Repo = if ($env:AI_KIT_REPO) { $env:AI_KIT_REPO } else { 'spagonic/harnkit' }
 $Branch = if ($env:AI_KIT_BRANCH) { $env:AI_KIT_BRANCH } else { 'main' }
-$ZipUrl = "https://github.com/$Repo/raw/$Branch/dist/ai-kit.zip"
+$ZipUrl = "https://github.com/$Repo/raw/$Branch/dist/harnkit.zip"
 $SkillsRoot = Join-Path $env:USERPROFILE '.agents\skills'
 
 $Py = Get-Command python -ErrorAction SilentlyContinue
@@ -20,7 +20,7 @@ if (-not $Py) {
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ai-kit-install-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 try {
-    $ZipPath = Join-Path $TmpDir 'ai-kit.zip'
+    $ZipPath = Join-Path $TmpDir 'harnkit.zip'
     $ExtractDir = Join-Path $TmpDir 'extracted'
     Write-Host "[INFO] Downloading HARNKIT from $ZipUrl..."
     Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
@@ -28,19 +28,13 @@ try {
     Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
     New-Item -ItemType Directory -Path $SkillsRoot -Force | Out-Null
 
-    foreach ($pkg in @('ai-kit', 'caveman', 'team-memory-mcp')) {
+    foreach ($pkg in @('harnkit', 'caveman', 'team-memory-mcp')) {
         $src = Join-Path $ExtractDir $pkg
         if (Test-Path $src) {
             $dst = Join-Path $SkillsRoot $pkg
             if (Test-Path $dst) { Remove-Item -Path $dst -Recurse -Force }
             Copy-Item -Path $src -Destination $dst -Recurse -Force
         }
-    }
-    $AkSrc = Join-Path $ExtractDir 'ai-kit'
-    if (Test-Path $AkSrc) {
-        $HkDst = Join-Path $SkillsRoot 'harnkit'
-        if (Test-Path $HkDst) { Remove-Item -Path $HkDst -Recurse -Force }
-        Copy-Item -Path $AkSrc -Destination $HkDst -Recurse -Force
     }
 
     Write-Host "[OK] Installed skills to $SkillsRoot"

@@ -130,7 +130,9 @@ def check_prerequisites() -> list[dict[str, Any]]:
 
 def check_skills(skills_root: Path) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
-    ai_kit_dir = skills_root / "ai-kit"
+    ai_kit_dir = skills_root / "harnkit"
+    if not ai_kit_dir.is_dir() and (skills_root / "ai-kit").is_dir():
+        ai_kit_dir = skills_root / "ai-kit"
     expected_ai_kit = [
         ai_kit_dir / "SKILL.md",
         ai_kit_dir / "scripts" / "ai_kit_setup.py",
@@ -259,7 +261,9 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         results.append(check_item("project_ltm_py", False, f"missing {ltm_py}"))
 
     if skills_root:
-        res_dir = skills_root / "ai-kit" / "resources"
+        res_dir = skills_root / "harnkit" / "resources"
+        if not res_dir.is_dir():
+            res_dir = skills_root / "ai-kit" / "resources"
         pairs = {
             "ltm/bin/ltm.py": res_dir / "ltm.py",
             "ltm/bin/ltm_web.py": res_dir / "ltm_web.py",
@@ -365,7 +369,9 @@ def check_policy_and_secrets(
             results.append(check_item("policy_required_docs", len(missing_docs) == 0, "all policy docs present" if not missing_docs else f"missing docs: {missing_docs}"))
 
     if scan_secrets or policy.get("block_secrets"):
-        sg_path = skills_root / "ai-kit" / "resources" / "secret_guard.py"
+        sg_path = skills_root / "harnkit" / "resources" / "secret_guard.py"
+        if not sg_path.is_file():
+            sg_path = skills_root / "ai-kit" / "resources" / "secret_guard.py"
         if not sg_path.is_file():
             sg_path = project / "scripts" / "secret_guard.py"
         if sg_path.is_file():

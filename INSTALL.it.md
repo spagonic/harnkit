@@ -12,7 +12,7 @@ Guida operativa per installare **HARNKIT** (`harnkit` + `caveman` + `team-memory
 - **Git** nel `PATH` (richiesto per `team-memory-mcp` e consigliato per LTM).
 - **Pre-check automatico** (dalla cartella estratta/clonata, prima di installare):
   ```bash
-  python3 ./ai-kit/scripts/prereq_check.py   # su Windows: python .\ai-kit\scripts\prereq_check.py
+  python3 ./harnkit/scripts/prereq_check.py   # su Windows: python .\harnkit\scripts\prereq_check.py
   ```
   Mostra cosa è presente/mancante e i comandi esatti per installare gli elementi mancanti sul tuo OS (`winget` / `brew` / `apt`).
 
@@ -46,7 +46,7 @@ Estrai `harnkit.zip` in una cartella locale (es. `C:\temp\harnkit-dist` su Windo
   cd ~/harnkit-dist
   ```
 
-> **Importante**: i comandi della Fase 3 devono essere eseguiti **dentro** la cartella `harnkit` (o `harnkit-dist`), dove sono presenti le sottocartelle `ai-kit\`, `caveman\` e `team-memory-mcp\`.
+> **Importante**: i comandi della Fase 3 devono essere eseguiti **dentro** la cartella `harnkit` (o `harnkit-dist`), dove sono presenti le sottocartelle `harnkit\`, `caveman\` e `team-memory-mcp\`.
 
 ---
 
@@ -57,14 +57,14 @@ Estrai `harnkit.zip` in una cartella locale (es. `C:\temp\harnkit-dist` su Windo
 - **Windows (PowerShell)**:
   ```powershell
   New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-  Copy-Item -Recurse -Force ".\ai-kit" "$env:USERPROFILE\.agents\skills\harnkit"
+  Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
   Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
   Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
   ```
 - **Linux / macOS**:
   ```bash
   mkdir -p ~/.agents/skills
-  cp -r ./ai-kit ~/.agents/skills/harnkit
+  cp -r ./harnkit ~/.agents/skills/harnkit
   cp -r ./caveman ~/.agents/skills/caveman
   cp -r ./team-memory-mcp ~/.agents/skills/team-memory-mcp
   ```
@@ -73,7 +73,7 @@ Estrai `harnkit.zip` in una cartella locale (es. `C:\temp\harnkit-dist` su Windo
 
 ```powershell
 New-Item -ItemType Directory -Force "<PROGETTO>\.agents\skills" | Out-Null
-Copy-Item -Recurse -Force ".\ai-kit" "<PROGETTO>\.agents\skills\harnkit"
+Copy-Item -Recurse -Force ".\harnkit" "<PROGETTO>\.agents\skills\harnkit"
 Copy-Item -Recurse -Force ".\caveman" "<PROGETTO>\.agents\skills\caveman"
 ```
 

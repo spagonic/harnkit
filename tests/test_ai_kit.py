@@ -26,8 +26,8 @@ os.environ.setdefault("AI_KIT_LOG_DIR", _TEST_LOG_DIR.name)
 
 class AIKitEnterpriseTests(unittest.TestCase):
     def test_01_setup_idempotent_team_mcp_and_drift(self) -> None:
-        setup_py = ROOT / "ai-kit" / "scripts" / "ai_kit_setup.py"
-        check_py = ROOT / "ai-kit" / "scripts" / "check_install.py"
+        setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
+        check_py = ROOT / "harnkit" / "scripts" / "check_install.py"
 
         with tempfile.TemporaryDirectory(prefix="aikit-test-") as tmp:
             proj = Path(tmp) / "repo"
@@ -86,8 +86,8 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("Fix:", chk_drift.stdout)
 
     def test_01b_team_mcp_gh_user_vscode_and_env_merge(self) -> None:
-        setup_py = ROOT / "ai-kit" / "scripts" / "ai_kit_setup.py"
-        check_py = ROOT / "ai-kit" / "scripts" / "check_install.py"
+        setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
+        check_py = ROOT / "harnkit" / "scripts" / "check_install.py"
         with tempfile.TemporaryDirectory(prefix="aikit-mcp-") as tmp:
             proj = Path(tmp) / "repo"
             proj.mkdir()
@@ -187,7 +187,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("AI-KIT Backup Manager", html_out.read_text(encoding="utf-8"))
 
     def test_03_ltm_delete_harmonize_and_web_api(self) -> None:
-        setup_py = ROOT / "ai-kit" / "scripts" / "ai_kit_setup.py"
+        setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
         with tempfile.TemporaryDirectory(prefix="aikit-ltm-") as tmp:
             proj = Path(tmp) / "proj"
             proj.mkdir()
@@ -253,20 +253,20 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 sys.path.pop(0)
 
     def test_04_self_update_check_and_apply(self) -> None:
-        self_update = ROOT / "ai-kit" / "scripts" / "self_update.py"
+        self_update = ROOT / "harnkit" / "scripts" / "self_update.py"
         from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
         with tempfile.TemporaryDirectory(prefix="aikit-upd-") as tmp:
             tmp_path = Path(tmp)
             srv_root = tmp_path / "remote"
-            (srv_root / "ai-kit" / "scripts").mkdir(parents=True)
+            (srv_root / "harnkit" / "scripts").mkdir(parents=True)
             (srv_root / "dist").mkdir(parents=True)
-            (srv_root / "ai-kit" / "scripts" / "ai_kit_setup.py").write_text('AI_KIT_VERSION = "9.9.0"\n', encoding="utf-8")
+            (srv_root / "harnkit" / "scripts" / "ai_kit_setup.py").write_text('AI_KIT_VERSION = "9.9.0"\n', encoding="utf-8")
             (srv_root / "release.json").write_text(json.dumps({"sha": "abc123def456"}), encoding="utf-8")
-            shutil.copy2(ROOT / "dist" / "ai-kit.zip", srv_root / "dist" / "ai-kit.zip")
+            shutil.copy2(ROOT / "dist" / "harnkit.zip", srv_root / "dist" / "harnkit.zip")
 
             skills_root = tmp_path / "skills"
-            shutil.copytree(ROOT / "ai-kit", skills_root / "ai-kit")
+            shutil.copytree(ROOT / "harnkit", skills_root / "harnkit")
 
             class QuietHandler(SimpleHTTPRequestHandler):
                 def __init__(self, *a, **kw):
@@ -299,8 +299,8 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 )
                 app_data = json.loads(app.stdout)
                 self.assertEqual(app_data["status"], "updated")
-                self.assertIn("ai-kit", app_data["applied"]["updated_dirs"])
-                self.assertTrue((skills_root / "ai-kit" / ".installed-release.json").is_file())
+                self.assertIn("harnkit", app_data["applied"]["updated_dirs"])
+                self.assertTrue((skills_root / "harnkit" / ".installed-release.json").is_file())
 
                 # Dual-version workspace status + TTL cache + wizard-mode auto skip when non-TTY
                 ws_dir = tmp_path / "workspaces"
@@ -336,8 +336,8 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 # Single-pass upgrade: both global skills and workspace start at 0.9.0 -> one --apply upgrades both
                 skills_2 = tmp_path / "skills2"
-                shutil.copytree(ROOT / "ai-kit", skills_2 / "ai-kit")
-                setup_2 = skills_2 / "ai-kit" / "scripts" / "ai_kit_setup.py"
+                shutil.copytree(ROOT / "harnkit", skills_2 / "harnkit")
+                setup_2 = skills_2 / "harnkit" / "scripts" / "ai_kit_setup.py"
                 setup_2.write_text(
                     re.sub(r'AI_KIT_VERSION\s*=\s*"[^"]+"', 'AI_KIT_VERSION = "0.9.0"', setup_2.read_text(encoding="utf-8")),
                     encoding="utf-8",
@@ -363,13 +363,13 @@ class AIKitEnterpriseTests(unittest.TestCase):
             tmp_path = Path(tmp)
             skills_root = tmp_path / ".agents" / "skills"
             skills_root.mkdir(parents=True)
-            for name in ("ai-kit", "caveman", "team-memory-mcp"):
+            for name in ("harnkit", "caveman", "team-memory-mcp"):
                 shutil.copytree(ROOT / name, skills_root / name)
 
             chk = subprocess.run(
                 [
                     sys.executable,
-                    str(skills_root / "ai-kit" / "scripts" / "check_install.py"),
+                    str(skills_root / "harnkit" / "scripts" / "check_install.py"),
                     "--skills-root",
                     str(skills_root),
                     "--with-mcp",
@@ -382,7 +382,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("Result: PASS", chk.stdout)
 
     def test_06_unified_cli_and_team_web(self) -> None:
-        ai_kit_py = ROOT / "ai-kit" / "scripts" / "ai_kit.py"
+        ai_kit_py = ROOT / "harnkit" / "scripts" / "ai_kit.py"
         team_web_py = ROOT / "team-memory-mcp" / "team_web.py"
 
         help_res = subprocess.run(
@@ -430,8 +430,8 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("Use Python stdlib.", html_out.read_text(encoding="utf-8"))
 
     def test_07_secret_guard_policy_and_enterprise_profile(self) -> None:
-        setup_py = ROOT / "ai-kit" / "scripts" / "ai_kit_setup.py"
-        check_py = ROOT / "ai-kit" / "scripts" / "check_install.py"
+        setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
+        check_py = ROOT / "harnkit" / "scripts" / "check_install.py"
         sg_py = ROOT / "scripts" / "secret_guard.py"
 
         with tempfile.TemporaryDirectory(prefix="aikit-sec-") as tmp:
@@ -467,7 +467,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertEqual(bad_chk.returncode, 1)
 
     def test_08_full_regression_e2e_and_security(self) -> None:
-        ai_kit_py = ROOT / "ai-kit" / "scripts" / "ai_kit.py"
+        ai_kit_py = ROOT / "harnkit" / "scripts" / "ai_kit.py"
         with tempfile.TemporaryDirectory(prefix="aikit-reg-") as tmp:
             tmp_path = Path(tmp)
             proj = tmp_path / "app"
@@ -565,14 +565,14 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("Always fix verified issues", en_agents)
             self.assertIn("Secure by Design", en_agents)
             en_chk = subprocess.run(
-                [sys.executable, str(ROOT / "ai-kit" / "scripts" / "check_install.py"), "--skills-root", str(ROOT), "--project", str(en_proj), "--strict"],
+                [sys.executable, str(ROOT / "harnkit" / "scripts" / "check_install.py"), "--skills-root", str(ROOT), "--project", str(en_proj), "--strict"],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(en_chk.returncode, 0, en_chk.stdout + en_chk.stderr)
 
             # Verify AI-KIT repository itself passes strict + secret_guard scan (no doc false positives) & storage_telemetry
             self_chk = subprocess.run(
-                [sys.executable, str(ROOT / "ai-kit" / "scripts" / "check_install.py"), "--skills-root", str(ROOT), "--project", str(ROOT), "--strict", "--scan-secrets", "--json"],
+                [sys.executable, str(ROOT / "harnkit" / "scripts" / "check_install.py"), "--skills-root", str(ROOT), "--project", str(ROOT), "--strict", "--scan-secrets", "--json"],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(self_chk.returncode, 0, self_chk.stdout + self_chk.stderr)
@@ -747,7 +747,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             existing_pc.parent.mkdir(parents=True, exist_ok=True)
             existing_pc.write_text("#!/usr/bin/env sh\necho custom-hook\n", encoding="utf-8")
 
-            sys.path.insert(0, str(ROOT / "ai-kit" / "scripts"))
+            sys.path.insert(0, str(ROOT / "harnkit" / "scripts"))
             import hooks_mgr  # noqa: WPS433
 
             inst = hooks_mgr.install_hooks(proj)
@@ -895,7 +895,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
     def test_broken_links_live_conflicts_sync_and_telemetry(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts"))
-        sys.path.insert(0, str(ROOT / "ai-kit" / "scripts"))
+        sys.path.insert(0, str(ROOT / "harnkit" / "scripts"))
         sys.path.insert(0, str(ROOT / "team-memory-mcp"))
         import doc_merge  # noqa: WPS433
         import sync_mgr  # noqa: WPS433
@@ -1051,7 +1051,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertGreaterEqual(len(c2_data["conflicts"]), 1)
 
     def test_harnkit_rename_banner_and_cli_shims(self) -> None:
-        sys.path.insert(0, str(ROOT / "ai-kit" / "scripts"))
+        sys.path.insert(0, str(ROOT / "harnkit" / "scripts"))
         import ai_kit  # noqa: WPS433
         import self_update  # noqa: WPS433
 
@@ -1070,7 +1070,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             # 2. Legacy alias prints HARNKIT rename notice to stderr
             env = {**os.environ, "HARNKIT_LEGACY_ALIAS": "1", "AI_KIT_LOG_DISABLE": "1"}
             proc = subprocess.run(
-                [sys.executable, str(ROOT / "ai-kit" / "scripts" / "ai_kit.py"), "help"],
+                [sys.executable, str(ROOT / "harnkit" / "scripts" / "ai_kit.py"), "help"],
                 env=env, capture_output=True, text=True, check=True,
             )
             self.assertIn("HARNKIT", proc.stderr)
@@ -1081,7 +1081,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             old_ak.mkdir(parents=True)
             (old_ak / "ai_kit_setup.py").write_text('AI_KIT_VERSION = "1.0.7"\n', encoding="utf-8")
 
-            zip_bytes = (ROOT / "dist" / "ai-kit.zip").read_bytes()
+            zip_bytes = (ROOT / "dist" / "harnkit.zip").read_bytes()
 
             class ZipHandler(http.server.BaseHTTPRequestHandler):
                 def log_message(self, format: str, *args: object) -> None:
@@ -1097,7 +1097,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             try:
                 port = srv.server_address[1]
-                upd = self_update.apply_update(skills_dir, f"http://127.0.0.1:{port}/ai-kit.zip", "1.1.0", "deadbeef")
+                upd = self_update.apply_update(skills_dir, f"http://127.0.0.1:{port}/harnkit.zip", "1.1.0", "deadbeef")
                 self.assertIn("rename_banner", upd)
                 self.assertIn("HARNKIT", upd["rename_banner"])
                 self.assertTrue((skills_dir / "harnkit" / "SKILL.md").is_file())

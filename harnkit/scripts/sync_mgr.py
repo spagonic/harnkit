@@ -43,7 +43,7 @@ def check_sync_status(
     src_root = (source_root or Path(__file__).resolve().parent.parent.parent).expanduser().resolve()
 
     skills_status: list[dict[str, Any]] = []
-    for name in ("ai-kit", "caveman", "team-memory-mcp"):
+    for name in ("harnkit", "caveman", "team-memory-mcp"):
         installed = s_root / name / "SKILL.md"
         repo_src = src_root / name / "SKILL.md"
         if not installed.is_file():
@@ -100,7 +100,7 @@ def apply_sync(
         subprocess.run([sys.executable, str(bk), "--project", str(project_dir), "--reason", "ai-kit sync"], capture_output=True)
 
     synced_skills: list[str] = []
-    for name in ("ai-kit", "caveman", "team-memory-mcp"):
+    for name in ("harnkit", "caveman", "team-memory-mcp"):
         src_dir = src_root / name
         if src_dir.is_dir() and (src_dir / "SKILL.md").is_file():
             dest = s_root / name

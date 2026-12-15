@@ -19,16 +19,16 @@ from pathlib import Path
 
 def check_syntax(root: Path) -> None:
     targets = [
-        root / "ai-kit" / "scripts" / "ai_kit.py",
-        root / "ai-kit" / "scripts" / "ai_kit_setup.py",
-        root / "ai-kit" / "scripts" / "check_install.py",
-        root / "ai-kit" / "scripts" / "hooks_mgr.py",
-        root / "ai-kit" / "scripts" / "self_update.py",
-        root / "ai-kit" / "resources" / "ai_kit_log.py",
-        root / "ai-kit" / "resources" / "observability_web.py",
-        root / "ai-kit" / "resources" / "backup.py",
-        root / "ai-kit" / "resources" / "ltm.py",
-        root / "ai-kit" / "resources" / "ltm_web.py",
+        root / "harnkit" / "scripts" / "ai_kit.py",
+        root / "harnkit" / "scripts" / "ai_kit_setup.py",
+        root / "harnkit" / "scripts" / "check_install.py",
+        root / "harnkit" / "scripts" / "hooks_mgr.py",
+        root / "harnkit" / "scripts" / "self_update.py",
+        root / "harnkit" / "resources" / "ai_kit_log.py",
+        root / "harnkit" / "resources" / "observability_web.py",
+        root / "harnkit" / "resources" / "backup.py",
+        root / "harnkit" / "resources" / "ltm.py",
+        root / "harnkit" / "resources" / "ltm_web.py",
         root / "ltm" / "bin" / "ltm.py",
         root / "ltm" / "bin" / "ltm_web.py",
         root / "team-memory-mcp" / "server.py",
@@ -40,7 +40,7 @@ def check_syntax(root: Path) -> None:
 
 
 def check_zip_parity(root: Path) -> int:
-    zip_path = root / "dist" / "ai-kit.zip"
+    zip_path = root / "dist" / "harnkit.zip"
     if not zip_path.exists():
         raise FileNotFoundError(f"Missing distribution archive: {zip_path}")
     with zipfile.ZipFile(zip_path) as zf:
@@ -52,12 +52,12 @@ def check_zip_parity(root: Path) -> int:
             or zf.read(name).replace(b"\r\n", b"\n") != (root / name).read_bytes().replace(b"\r\n", b"\n")
         ]
     if diffs:
-        raise AssertionError(f"dist/ai-kit.zip out of sync: {diffs}")
+        raise AssertionError(f"dist/harnkit.zip out of sync: {diffs}")
     return len(names)
 
 
 def check_setup_e2e(root: Path) -> None:
-    setup_script = root / "ai-kit" / "scripts" / "ai_kit_setup.py"
+    setup_script = root / "harnkit" / "scripts" / "ai_kit_setup.py"
     with tempfile.TemporaryDirectory(prefix="ai-kit-e2e-") as tmp:
         proj = Path(tmp) / "sample-project"
         proj.mkdir()
@@ -84,7 +84,7 @@ def check_setup_e2e(root: Path) -> None:
         for ok, msg in required_checks:
             if not ok:
                 raise AssertionError(msg)
-        check_script = root / "ai-kit" / "scripts" / "check_install.py"
+        check_script = root / "harnkit" / "scripts" / "check_install.py"
         subprocess.run(
             [sys.executable, str(check_script), "--skills-root", str(root), "--project", str(proj)],
             capture_output=True,

@@ -43,14 +43,14 @@ Guida passo-passo e storyboard completo: [docs/tutorials/enterprise-demo.it.md](
    - **Windows (PowerShell)**:
      ```powershell
      New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-     Copy-Item -Recurse -Force ".\ai-kit" "$env:USERPROFILE\.agents\skills\harnkit"
+     Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
      Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
      Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
      ```
    - **Linux / macOS**:
      ```bash
      mkdir -p ~/.agents/skills
-     cp -r ./ai-kit ~/.agents/skills/harnkit
+     cp -r ./harnkit ~/.agents/skills/harnkit
      cp -r ./caveman ~/.agents/skills/caveman
      cp -r ./team-memory-mcp ~/.agents/skills/team-memory-mcp
      ```
@@ -197,7 +197,7 @@ Per tutti i dettagli vedi [docs/ltm-operations.md](docs/ltm-operations.md).
 
 ```text
 AI-KIT/
-├── ai-kit/
+├── harnkit/
 │   ├── SKILL.md                              # Definizione della skill (standard SKILL.md)
 │   ├── scripts/
 │   │   ├── ai_kit.py                         # Dispatcher unico /ai-kit <comando> (CLI & chat)

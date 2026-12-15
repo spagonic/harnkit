@@ -11,7 +11,7 @@ Shared instructions for any AI coding agent/harness (Antigravity, Claude Code, G
 5. **Consult `docs/` before acting**: read relevant project documentation before modifying code or configurations.
 6. **Update `docs/` after discoveries**: keep project documentation aligned using the structured templates.
 7. **Never infer**: report only verified facts; explicitly label any hypothesis as inferred.
-8. **Mandatory release bump (only on authorization)**: on any change to distributed files (`ai-kit/`, `caveman/`, `team-memory-mcp/`, `README.md`, `INSTALL.md`), before an authorized commit/push increment `AI_KIT_VERSION` in `ai-kit/scripts/ai_kit_setup.py`, run `python scripts/build_dist.py --sync-global`, and run `python scripts/verify_ai_kit.py`. Keep `docs/assets/ai-kit-demo.gif` version-agnostic (never hardcode version numbers in the demo video; regenerate only when showcased features change).
+8. **Mandatory release bump (only on authorization)**: on any change to distributed files (`harnkit/`, `caveman/`, `team-memory-mcp/`, `README.md`, `INSTALL.md`), before an authorized commit/push increment `AI_KIT_VERSION` in `harnkit/scripts/ai_kit_setup.py`, run `python scripts/build_dist.py --sync-global`, and run `python scripts/verify_ai_kit.py`. Keep `docs/assets/ai-kit-demo.gif` version-agnostic (never hardcode version numbers in the demo video; regenerate only when showcased features change).
 9. **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user, after full verification (cross-OS edge cases, paths, shells, and test suite).
 10. **Observability & Structured Logging (Mandatory)**: every existing and new script in `scripts/` MUST use `scripts/ai_kit_log.py` (`run_logged`) to emit daily NDJSON logs (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, Datadog/Vector-ready) with intra-day rotation (`AI_KIT_LOG_MAX_MB=10`) and configurable retention purge (`AI_KIT_LOG_RETENTION_DAYS=7` or `.ai-kit.json` `log_retention_days`); inspect/search/purge via `harnkit observability`.
 11. **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero secrets/PII via `secret_guard.py`, no `shell=True`, `127.0.0.1` binding for local Web UIs, atomic writes).
@@ -56,7 +56,7 @@ When the user says `"SESSION END"` or `"FINE SESSIONE"`, run directly:
 ## Project Documentation & Components
 
 - `docs/ltm-operations.md` — LTM CLI and JSONL formats
-- `ai-kit/SKILL.md` — Distributable skill + enterprise templates in `resources/docs_templates/`
+- `harnkit/SKILL.md` — Distributable skill + enterprise templates in `resources/docs_templates/`
 - `caveman/SKILL.md` — Token-efficiency skill (caveman mode)
 - `team-memory-mcp/README.md` — Git-backed MCP server for live team sharing
 - `README.md` / `INSTALL.md` — Overview and installation guide

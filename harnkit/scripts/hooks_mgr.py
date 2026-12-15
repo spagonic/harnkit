@@ -37,7 +37,8 @@ fi
 
 PRE_PUSH_BODY = """# --- AI-KIT:HOOKS:START ---
 AIKIT_PY=$(command -v python3 || command -v python || true)
-AIKIT_CHK="${HOME}/.agents/skills/ai-kit/scripts/check_install.py"
+AIKIT_CHK="${HOME}/.agents/skills/harnkit/scripts/check_install.py"
+if [ ! -f "$AIKIT_CHK" ]; then AIKIT_CHK="${HOME}/.agents/skills/ai-kit/scripts/check_install.py"; fi
 if [ -n "$AIKIT_PY" ] && [ -f "$AIKIT_CHK" ]; then
   if [ -f "ai-kit.policy.json" ]; then
     "$AIKIT_PY" "$AIKIT_CHK" --project . --strict --policy ai-kit.policy.json --scan-secrets || exit 1

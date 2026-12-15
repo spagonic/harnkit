@@ -5,7 +5,7 @@ set -eu
 
 REPO="${AI_KIT_REPO:-spagonic/harnkit}"
 BRANCH="${AI_KIT_BRANCH:-main}"
-ZIP_URL="https://github.com/${REPO}/raw/${BRANCH}/dist/ai-kit.zip"
+ZIP_URL="https://github.com/${REPO}/raw/${BRANCH}/dist/harnkit.zip"
 SKILLS_ROOT="${HOME}/.agents/skills"
 
 PY=""
@@ -20,7 +20,7 @@ fi
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
-ZIP_PATH="${TMP_DIR}/ai-kit.zip"
+ZIP_PATH="${TMP_DIR}/harnkit.zip"
 
 echo "[INFO] Downloading HARNKIT from ${ZIP_URL}..."
 if command -v curl >/dev/null 2>&1; then
@@ -45,19 +45,13 @@ with zipfile.ZipFile(zip_path, "r") as zf:
             raise RuntimeError(f"Unsafe zip path: {info.filename}")
     zf.extractall(extract_dir)
 
-for pkg in ("ai-kit", "caveman", "team-memory-mcp"):
+for pkg in ("harnkit", "caveman", "team-memory-mcp"):
     src = extract_dir / pkg
     if src.is_dir():
         dst = skills_root / pkg
         if dst.exists():
             shutil.rmtree(dst)
         shutil.copytree(src, dst)
-ak_src = extract_dir / "ai-kit"
-if ak_src.is_dir():
-    hk_dst = skills_root / "harnkit"
-    if hk_dst.exists():
-        shutil.rmtree(hk_dst)
-    shutil.copytree(ak_src, hk_dst)
 PYEOF
 
 echo "[OK] Installed skills to ${SKILLS_ROOT}"

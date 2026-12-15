@@ -101,9 +101,9 @@ def install_hint(tool: str, os_name: str) -> str:
             "linux": "sudo apt install -y gh && gh auth login  (vedi https://cli.github.com/)",
         },
         "global_skills": {
-            "windows": 'New-Item -ItemType Directory -Force "$env:USERPROFILE\\.agents\\skills" | Out-Null; Copy-Item -Recurse -Force .\\ai-kit,.\\caveman,.\\team-memory-mcp "$env:USERPROFILE\\.agents\\skills\\"',
-            "macos": 'mkdir -p "$HOME/.agents/skills" && cp -R ./ai-kit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"',
-            "linux": 'mkdir -p "$HOME/.agents/skills" && cp -r ./ai-kit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"',
+            "windows": 'New-Item -ItemType Directory -Force "$env:USERPROFILE\\.agents\\skills" | Out-Null; Copy-Item -Recurse -Force .\\harnkit,.\\caveman,.\\team-memory-mcp "$env:USERPROFILE\\.agents\\skills\\"',
+            "macos": 'mkdir -p "$HOME/.agents/skills" && cp -R ./harnkit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"',
+            "linux": 'mkdir -p "$HOME/.agents/skills" && cp -r ./harnkit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"',
         },
     }
     return hints.get(tool, {}).get(os_name, "")
@@ -155,8 +155,9 @@ def run_prereq_checks(skills_root: Path | None = None) -> dict[str, Any]:
     else:
         add("gh_cli", False, False, "non installato (opzionale, serve per --team-gh-user)", "gh")
 
-    # 5. Global AI-KIT skills
-    missing_skills = [s for s in ("ai-kit", "caveman", "team-memory-mcp") if not (root / s).is_dir()]
+    # 5. Global HARNKIT skills
+    has_main = (root / "harnkit").is_dir() or (root / "ai-kit").is_dir()
+    missing_skills = ([] if has_main else ["harnkit"]) + [s for s in ("caveman", "team-memory-mcp") if not (root / s).is_dir()]
     skills_ok = len(missing_skills) == 0
     add(
         "global_skills",

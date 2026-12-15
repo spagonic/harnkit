@@ -40,22 +40,20 @@ Step-by-step tutorial & video storyboard: [docs/tutorials/enterprise-demo.md](do
    ```
 2. **Check prerequisites**:
    ```bash
-   python3 ./ai-kit/scripts/prereq_check.py   # Windows: python .\ai-kit\scripts\prereq_check.py
+   python3 ./harnkit/scripts/prereq_check.py   # Windows: python .\harnkit\scripts\prereq_check.py
    ```
 3. **Install skills globally (`~/.agents/skills/`)**:
    - **Windows (PowerShell)**:
      ```powershell
      New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-     Copy-Item -Recurse -Force ".\ai-kit" "$env:USERPROFILE\.agents\skills\harnkit"
-     Copy-Item -Recurse -Force ".\ai-kit" "$env:USERPROFILE\.agents\skills\ai-kit"
+     Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
      Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
      Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
      ```
    - **Linux / macOS**:
      ```bash
      mkdir -p "$HOME/.agents/skills"
-     cp -r ./ai-kit "$HOME/.agents/skills/harnkit"
-     cp -r ./ai-kit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"
+     cp -r ./harnkit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"
      ```
 4. **Install global `harnkit` terminal command (`install-cli`) & verify** *(also installs `ai-kit` compatibility alias)*:
    - **Windows (PowerShell)**:
@@ -130,7 +128,7 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 
 ```text
 harnkit/
-├── ai-kit/
+├── harnkit/
 │   ├── SKILL.md                              # Skill definition (SKILL.md standard)
 │   ├── scripts/
 │   │   ├── ai_kit.py                         # Unified CLI & chat dispatcher
@@ -154,7 +152,7 @@ harnkit/
 │   ├── team_web.py                           # Shared Team Docs Web UI + --digest
 │   └── README.md                             # MCP configuration & tools
 ├── docs/tutorials/enterprise-demo.md         # Enterprise tutorial & demo storyboard
-├── dist/ai-kit.zip                           # Distributable release package
+├── dist/harnkit.zip                          # Distributable release package
 ├── INSTALL.md / INSTALL.it.md                # Step-by-step installation guide (EN / IT)
 └── README.md / README.it.md                  # Overview & quick reference (EN / IT)
 ```

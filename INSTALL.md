@@ -12,7 +12,7 @@ Operational guide to install **HARNKIT** (`harnkit` + `caveman` + `team-memory-m
 - **Git** in `PATH` (required for `team-memory-mcp` and recommended for LTM).
 - **Automatic Pre-Check** (from the cloned/extracted folder, before installing):
   ```bash
-  python3 ./ai-kit/scripts/prereq_check.py   # Windows: python .\ai-kit\scripts\prereq_check.py
+  python3 ./harnkit/scripts/prereq_check.py   # Windows: python .\harnkit\scripts\prereq_check.py
   ```
   Reports what is present or missing and prints exact OS commands (`winget` / `brew` / `apt`) for any missing tool.
 
@@ -50,14 +50,14 @@ Download `harnkit.zip` from [GitHub Releases](https://github.com/spagonic/harnki
 - **Windows (PowerShell)**:
   ```powershell
   New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-  Copy-Item -Recurse -Force ".\ai-kit" "$env:USERPROFILE\.agents\skills\harnkit"
+  Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
   Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
   Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
   ```
 - **Linux / macOS**:
   ```bash
   mkdir -p "$HOME/.agents/skills"
-  cp -r ./ai-kit "$HOME/.agents/skills/harnkit"
+  cp -r ./harnkit "$HOME/.agents/skills/harnkit"
   cp -r ./caveman ./team-memory-mcp "$HOME/.agents/skills/"
   ```
 

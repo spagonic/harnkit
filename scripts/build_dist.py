@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build dist/ai-kit.zip and optionally sync skill to ~/.agents/skills/."""
+"""Build dist/harnkit.zip and optionally sync skill to ~/.agents/skills/."""
 
 import argparse
 import shutil
@@ -7,11 +7,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL_DIR = ROOT / "ai-kit"
+SKILL_DIR = ROOT / "harnkit"
 CAVEMAN_DIR = ROOT / "caveman"
 MCP_DIR = ROOT / "team-memory-mcp"
-DIST_ZIP = ROOT / "dist" / "ai-kit.zip"
-HARNKIT_ZIP = ROOT / "dist" / "harnkit.zip"
+DIST_ZIP = ROOT / "dist" / "harnkit.zip"
 GLOBAL_SKILLS_ROOT = Path.home() / ".agents" / "skills"
 
 
@@ -28,7 +27,6 @@ def build_zip() -> Path:
             for item in sorted(folder.rglob("*")):
                 if item.is_file() and "__pycache__" not in item.parts:
                     zf.write(item, arcname=str(item.relative_to(ROOT)).replace("\\", "/"))
-    shutil.copy2(DIST_ZIP, HARNKIT_ZIP)
     return DIST_ZIP
 
 
@@ -46,12 +44,6 @@ def sync_global() -> list[Path]:
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
         synced.append(dest)
-    if SKILL_DIR.exists():
-        hk_dest = GLOBAL_SKILLS_ROOT / "harnkit"
-        if hk_dest.exists():
-            shutil.rmtree(hk_dest)
-        shutil.copytree(SKILL_DIR, hk_dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        synced.append(hk_dest)
     return synced
 
 
