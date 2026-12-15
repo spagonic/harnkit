@@ -526,6 +526,7 @@ def upgrade_projects(
     sync_policy: bool = True,
     token: str = "",
     use_registry: bool = False,
+    force: bool = False,
 ) -> list[dict[str, Any]]:
     targets = discover_projects(projects, scan_dir, use_registry=use_registry)
     global_ver = parse_local_version(skills_root)
@@ -537,6 +538,16 @@ def upgrade_projects(
     results: list[dict[str, Any]] = []
     for proj in targets:
         ws = workspace_status(proj, global_ver)
+        if not force and ws["status"] == "up-to-date":
+            results.append({
+                "project": str(proj),
+                "mode": "skipped_up_to_date",
+                "status": "up-to-date",
+                "setup_ok": True,
+                "strict_check_ok": True,
+                "wizard_required": False,
+            })
+            continue
         needs_wizard = ws["requires_wizard"]
         if wizard_mode == "interactive" or (wizard_mode == "auto" and needs_wizard and sys.stdin.isatty()):
             s_proc = subprocess.run([sys.executable, str(setup_py), str(proj), "-i"], check=False)
@@ -590,6 +601,7 @@ def main() -> int:
     parser.add_argument("--projects", nargs="*", type=Path, default=[], help="Optional projects to upgrade after --apply")
     parser.add_argument("--scan-dir", type=Path, default=None, help="Optional parent dir to auto-upgrade .ai-kit.json projects")
     parser.add_argument("--all", dest="all_projects", action="store_true", help="Include all projects in global registry (~/.harnkit-projects.json), auto-pruning deleted ones")
+    parser.add_argument("--force", action="store_true", help="Re-run setup/check even on projects already up-to-date")
     parser.add_argument("--sync-policy", action="store_true", help="Sync ai-kit.policy.json from configured policy_url")
     args = parser.parse_args()
     if args.target and args.project is None:
@@ -678,6 +690,7 @@ def main() -> int:
         sync_policy=True,
         token=args.token,
         use_registry=args.all_projects,
+        force=args.force,
     ) if has_project_scope else []
     for item in upgraded:
         if isinstance(item, dict) and item.get("project"):
