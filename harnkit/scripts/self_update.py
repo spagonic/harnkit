@@ -30,6 +30,7 @@ from typing import Any
 DEFAULT_REPO = "spagonic/harnkit"
 DEFAULT_BRANCH = "main"
 RELEASE_FILE = ".installed-release.json"
+PROJECTS_REGISTRY_ENV = "HARNKIT_PROJECTS_FILE"
 
 UPGRADE_NOTES: list[dict[str, Any]] = [
     {
@@ -198,8 +199,94 @@ def workspace_status(project: Path, global_version: str) -> dict[str, Any]:
     }
 
 
-def discover_projects(projects: list[Path], scan_dir: Path | None) -> list[Path]:
-    targets: list[Path] = [p.expanduser().resolve() for p in projects if p.expanduser().is_dir()]
+def _registry_path() -> Path:
+    override = os.environ.get(PROJECTS_REGISTRY_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".harnkit-projects.json"
+
+
+def _write_registry(paths: list[Path]) -> None:
+    reg_path = _registry_path()
+    reg_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "projects": sorted({str(p.resolve()) for p in paths}),
+        "updated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    tmp = reg_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, reg_path)
+
+
+def load_project_registry() -> tuple[list[Path], list[str]]:
+    """Return (valid_projects, pruned_missing_paths) and auto-prune deleted projects."""
+    reg_path = _registry_path()
+    if not reg_path.is_file():
+        return [], []
+    try:
+        data = json.loads(reg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return [], []
+    raw_list = data.get("projects", []) if isinstance(data, dict) else []
+    valid: list[Path] = []
+    seen: set[str] = set()
+    pruned: list[str] = []
+    for raw in raw_list:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        p = Path(raw).expanduser()
+        try:
+            resolved = p.resolve()
+        except Exception:
+            pruned.append(raw)
+            continue
+        key = str(resolved)
+        if key in seen:
+            continue
+        if resolved.is_dir() and (resolved / ".ai-kit.json").is_file():
+            seen.add(key)
+            valid.append(resolved)
+        else:
+            pruned.append(key)
+    if pruned:
+        _write_registry(valid)
+    return valid, pruned
+
+
+def register_project(project: Path | None) -> bool:
+    """Record a project in ~/.harnkit-projects.json if it has .ai-kit.json."""
+    if project is None:
+        return False
+    try:
+        resolved = project.expanduser().resolve()
+    except Exception:
+        return False
+    if not (resolved.is_dir() and (resolved / ".ai-kit.json").is_file()):
+        return False
+    valid, _ = load_project_registry()
+    if resolved not in valid:
+        valid.append(resolved)
+        _write_registry(valid)
+        return True
+    return False
+
+
+def discover_projects(
+    projects: list[Path],
+    scan_dir: Path | None,
+    use_registry: bool = False,
+) -> list[Path]:
+    targets: list[Path] = []
+    for p in projects:
+        if p.expanduser().is_dir():
+            rp = p.expanduser().resolve()
+            if rp not in targets:
+                targets.append(rp)
+    if use_registry:
+        reg_projects, _ = load_project_registry()
+        for rp in reg_projects:
+            if rp not in targets:
+                targets.append(rp)
     if scan_dir and scan_dir.expanduser().is_dir():
         resolved_scan = scan_dir.expanduser().resolve()
         if (resolved_scan / ".ai-kit.json").is_file() and resolved_scan not in targets:
@@ -438,8 +525,9 @@ def upgrade_projects(
     wizard_mode: str = "non-interactive",
     sync_policy: bool = True,
     token: str = "",
+    use_registry: bool = False,
 ) -> list[dict[str, Any]]:
-    targets = discover_projects(projects, scan_dir)
+    targets = discover_projects(projects, scan_dir, use_registry=use_registry)
     global_ver = parse_local_version(skills_root)
     skill_dir = skills_root / "harnkit"
     if not skill_dir.is_dir():
@@ -501,6 +589,7 @@ def main() -> int:
     parser.add_argument("--wizard-mode", choices=["non-interactive", "auto", "interactive"], default="non-interactive", help="How to upgrade workspaces (auto runs wizard if breaking/interactive changes exist)")
     parser.add_argument("--projects", nargs="*", type=Path, default=[], help="Optional projects to upgrade after --apply")
     parser.add_argument("--scan-dir", type=Path, default=None, help="Optional parent dir to auto-upgrade .ai-kit.json projects")
+    parser.add_argument("--all", dest="all_projects", action="store_true", help="Include all projects in global registry (~/.harnkit-projects.json), auto-pruning deleted ones")
     parser.add_argument("--sync-policy", action="store_true", help="Sync ai-kit.policy.json from configured policy_url")
     args = parser.parse_args()
     if args.target and args.project is None:
@@ -524,11 +613,27 @@ def main() -> int:
         print(json.dumps({"error": str(exc)}, indent=2))
         return 1
 
+    if args.project:
+        register_project(args.project)
+
     if args.status:
-        targets = discover_projects(([args.project] if args.project else []) + list(args.projects), args.scan_dir)
+        pruned: list[str] = []
+        if args.all_projects:
+            _, pruned = load_project_registry()
+        targets = discover_projects(
+            ([args.project] if args.project else []) + list(args.projects),
+            args.scan_dir,
+            use_registry=args.all_projects,
+        )
+        for p in targets:
+            register_project(p)
         global_ver = info["local_version"]
         ws_list = [workspace_status(p, global_ver) for p in targets]
-        print(json.dumps({**info, "workspaces": ws_list}, indent=2))
+        payload_status: dict[str, Any] = {**info, "workspaces": ws_list}
+        if args.all_projects:
+            payload_status["registry_file"] = str(_registry_path())
+            payload_status["pruned_projects"] = pruned
+        print(json.dumps(payload_status, indent=2))
         return 0
 
     if not args.apply:
@@ -545,6 +650,9 @@ def main() -> int:
             token=args.token,
         )
 
+    pruned_on_apply: list[str] = []
+    if args.all_projects:
+        _, pruned_on_apply = load_project_registry()
     effective_global_ver = parse_local_version(skills_root)
     project_targets = list(args.projects)
     if args.project:
@@ -552,7 +660,8 @@ def main() -> int:
         if ws_now["status"] in ("outdated-safe", "outdated-wizard") and args.project not in project_targets:
             project_targets.append(args.project)
 
-    if applied is None and not project_targets and not args.scan_dir:
+    has_project_scope = bool(project_targets or args.scan_dir or args.all_projects)
+    if applied is None and not has_project_scope:
         if args.sync_policy and args.project:
             pol = sync_org_policy(args.project, token=args.token)
             print(json.dumps({"status": "policy_synced", "policy_sync": pol, **info}, indent=2))
@@ -561,8 +670,21 @@ def main() -> int:
         print(json.dumps(res, indent=2))
         return 0
 
-    upgraded = upgrade_projects(skills_root, project_targets, args.scan_dir, wizard_mode=args.wizard_mode, sync_policy=True, token=args.token) if (project_targets or args.scan_dir) else []
+    upgraded = upgrade_projects(
+        skills_root,
+        project_targets,
+        args.scan_dir,
+        wizard_mode=args.wizard_mode,
+        sync_policy=True,
+        token=args.token,
+        use_registry=args.all_projects,
+    ) if has_project_scope else []
+    for item in upgraded:
+        if isinstance(item, dict) and item.get("project"):
+            register_project(Path(item["project"]))
     out_payload: dict[str, Any] = {"status": "updated", "check": info, "applied": applied, "upgraded_projects": upgraded}
+    if args.all_projects:
+        out_payload["pruned_projects"] = pruned_on_apply
     if isinstance(applied, dict) and applied.get("rename_banner"):
         out_payload["rename_banner"] = applied["rename_banner"]
     if args.project is not None:

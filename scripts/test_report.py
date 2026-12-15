@@ -45,6 +45,7 @@ TEST_DESCRIPTIONS: dict[str, str] = {
     "test_e2e_multi_user_shared_git_and_conflicts": "E2E multi-utente (Alice & Bob) su repo Git bare condiviso, conflitti live ADR/LTM e doc-merge",
     "test_harnkit_rename_banner_and_cli_shims": "Rename HARNKIT: shim CLI harnkit/ai-kit, notice legacy alias e rename_banner in self_update",
     "test_mcp_probe_and_windows_utf8_stdio": "Probe MCP (Path import) e encoding UTF-8 stdio su Windows/cp1252 per team_recall",
+    "test_project_registry_projects_cmd_and_auto_prune": "Registro globale progetti (~/.harnkit-projects.json), comando projects, update --all e auto-prune",
 }
 
 

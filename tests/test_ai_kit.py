@@ -1191,6 +1191,100 @@ class AIKitEnterpriseTests(unittest.TestCase):
             probe_out = probe_res.stdout.decode("utf-8")
             self.assertIn("\u2192", probe_out)
 
+    def test_project_registry_projects_cmd_and_auto_prune(self) -> None:
+        """Verify global project registry, `harnkit projects`, `update --all`, and auto-prune of deleted projects."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            reg_file = base / "projects.json"
+            skills_root = base / "skills"
+            shutil.copytree(ROOT / "harnkit", skills_root / "harnkit")
+            shutil.copytree(ROOT / "caveman", skills_root / "caveman")
+            shutil.copytree(ROOT / "team-memory-mcp", skills_root / "team-memory-mcp")
+
+            proj_a = base / "proj-a"
+            proj_b = base / "proj-b"
+            proj_a.mkdir()
+            proj_b.mkdir()
+            ai_kit_py = skills_root / "harnkit" / "scripts" / "ai_kit.py"
+            env = {**os.environ, "HARNKIT_PROJECTS_FILE": str(reg_file), "AI_KIT_LOG_DISABLE": "1"}
+
+            # 1. Setup both projects -> auto-registered in reg_file
+            for p in (proj_a, proj_b):
+                subprocess.run(
+                    [sys.executable, str(ai_kit_py), "--project", str(p), "setup", "--yes", "--lang", "en"],
+                    env=env, capture_output=True, text=True, check=True,
+                )
+            reg_data = json.loads(reg_file.read_text(encoding="utf-8"))
+            self.assertEqual(len(reg_data["projects"]), 2)
+
+            # 2. Mark proj_a outdated and delete proj_b
+            cfg_a_path = proj_a / ".ai-kit.json"
+            cfg_a = json.loads(cfg_a_path.read_text(encoding="utf-8"))
+            cfg_a["ai_kit_version"] = "1.0.9"
+            cfg_a_path.write_text(json.dumps(cfg_a, indent=2), encoding="utf-8")
+            shutil.rmtree(proj_b)
+
+            # Local mock server for self_update --status / --apply
+            import self_update as _su  # noqa: WPS433
+            cur_ver = _su.parse_local_version(skills_root)
+            remote_script = f'AI_KIT_VERSION = "{cur_ver}"\n'.encode("utf-8")
+            zip_bytes = (ROOT / "dist" / "harnkit.zip").read_bytes()
+
+            class MockGitHub(http.server.BaseHTTPRequestHandler):
+                def log_message(self, format: str, *args: object) -> None:
+                    return
+                def do_GET(self) -> None:
+                    if self.path.startswith("/commits/"):
+                        body = json.dumps({"sha": "deadbeef123456"}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    elif "ai_kit_setup.py" in self.path:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/plain")
+                        self.send_header("Content-Length", str(len(remote_script)))
+                        self.end_headers()
+                        self.wfile.write(remote_script)
+                    else:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Length", str(len(zip_bytes)))
+                        self.end_headers()
+                        self.wfile.write(zip_bytes)
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockGitHub)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+                self_upd_py = skills_root / "harnkit" / "scripts" / "self_update.py"
+
+                # 3. `projects` / `--status --all` lists proj_a (outdated) and auto-prunes proj_b
+                st = subprocess.run(
+                    [sys.executable, str(ai_kit_py), "projects", "--skills-root", str(skills_root), "--base-url", base_url],
+                    cwd=str(base), env=env, capture_output=True, text=True, check=True,
+                )
+                st_json = json.loads(st.stdout)
+                self.assertEqual(len(st_json["workspaces"]), 1)
+                self.assertEqual(Path(st_json["workspaces"][0]["project"]).resolve(), proj_a.resolve())
+                self.assertEqual(st_json["workspaces"][0]["status"], "outdated-safe")
+                self.assertEqual(len(st_json["pruned_projects"]), 1)
+                self.assertEqual(Path(st_json["pruned_projects"][0]).resolve(), proj_b.resolve())
+
+                # 4. `update --all` upgrades proj_a from non-project cwd
+                up = subprocess.run(
+                    [sys.executable, str(self_upd_py), "--apply", "--all", "--skills-root", str(skills_root), "--base-url", base_url],
+                    cwd=str(base), env=env, capture_output=True, text=True, check=True,
+                )
+                up_json = json.loads(up.stdout)
+                self.assertEqual(len(up_json["upgraded_projects"]), 1)
+                cfg_a_after = json.loads(cfg_a_path.read_text(encoding="utf-8"))
+                self.assertEqual(cfg_a_after["ai_kit_version"], cur_ver)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

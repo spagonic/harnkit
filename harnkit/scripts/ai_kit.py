@@ -35,7 +35,8 @@ COMMANDS_EN: list[tuple[str, str]] = [
     ("local-doc", "Launch LTM local memory & docs Web UI (ltm_web.py)"),
     ("shared-doc", "Launch Git-backed shared team docs Web UI (team_web.py)"),
     ("version", "Show global, workspace, and remote versions (read-only)"),
-    ("update", "Apply updates to global skills and workspace(s) (--scan-dir, --projects, --wizard-mode)"),
+    ("projects", "List all registered HARNKIT projects & versions, auto-pruning deleted ones"),
+    ("update", "Apply updates to global skills and workspace(s) (--all, --scan-dir, --projects, --wizard-mode)"),
     ("backup", "Create backup (if --reason) and launch Backup Search & Purge UI (backup_web.py)"),
     ("observability", "Launch Observability Web UI to search/filter/purge JSONL logs (observability_web.py)"),
     ("setup", "Run project setup/migration wizard (ai_kit_setup.py)"),
@@ -59,7 +60,8 @@ COMMANDS_IT: list[tuple[str, str]] = [
     ("local-doc", "Avvia Web UI memoria/documentazione locale LTM (ltm_web.py)"),
     ("shared-doc", "Avvia Web UI documentazione condivisa su Git (team_web.py)"),
     ("version", "Mostra versione globale, workspace e remota (sola lettura)"),
-    ("update", "Applica aggiornamenti a skill globali e workspace (--scan-dir, --projects, --wizard-mode)"),
+    ("projects", "Elenca tutti i progetti HARNKIT registrati con versioni e auto-pulizia eliminati"),
+    ("update", "Applica aggiornamenti a skill globali e workspace (--all, --scan-dir, --projects, --wizard-mode)"),
     ("backup", "Esegue backup (se --reason) e lancia Web UI backup ricerca/purge (backup_web.py)"),
     ("observability", "Avvia Web UI Observability per ricerca/filtro/purge log JSONL (observability_web.py)"),
     ("setup", "Avvia wizard setup/migrazione progetto (ai_kit_setup.py)"),
@@ -304,10 +306,19 @@ def main(argv: list[str] | None = None) -> int:
             args = ["--project", str(proj), *args]
         return _run([sys.executable, str(self_update), *args], cwd=proj, lang=lang)
 
+    if cmd == "projects":
+        self_update = SCRIPTS_DIR / "self_update.py"
+        args = [a for a in rest if a != "--apply"]
+        if "--status" not in args:
+            args = ["--status", *args]
+        if "--all" not in args:
+            args = ["--all", *args]
+        return _run([sys.executable, str(self_update), *args], cwd=proj, lang=lang)
+
     if cmd == "update":
         self_update = SCRIPTS_DIR / "self_update.py"
         args = [a for a in rest if a != "--apply"]
-        has_scope = any(a in args for a in ("--project", "--scan-dir", "--projects"))
+        has_scope = any(a in args for a in ("--project", "--scan-dir", "--projects", "--all"))
         has_pos = any(
             not a.startswith("-") and (i == 0 or not args[i - 1].startswith("-"))
             for i, a in enumerate(args)
@@ -351,7 +362,16 @@ def main(argv: list[str] | None = None) -> int:
         has_dir_arg = any(Path(a).expanduser().is_dir() for a in rest if not a.startswith("-"))
         lang_args = ["--lang", known.lang] if known.lang != "auto" else []
         target_args = rest if (has_dir_arg and not known.project) else [str(proj), *rest]
-        return _run([sys.executable, str(setup_py), *target_args, *lang_args], cwd=proj, lang=lang)
+        rc = _run([sys.executable, str(setup_py), *target_args, *lang_args], cwd=proj, lang=lang)
+        try:
+            import self_update as _su  # noqa: WPS433
+            _su.register_project(proj)
+            for a in rest:
+                if not a.startswith("-") and Path(a).expanduser().is_dir():
+                    _su.register_project(Path(a))
+        except Exception:
+            pass
+        return rc
 
     if cmd in ("doctor", "check"):
         check_py = SCRIPTS_DIR / "check_install.py"
@@ -362,7 +382,13 @@ def main(argv: list[str] | None = None) -> int:
             args = ["--with-mcp", *args]
         if "--strict" not in args:
             args = ["--strict", *args]
-        return _run([sys.executable, str(check_py), *args], cwd=proj, lang=lang)
+        rc = _run([sys.executable, str(check_py), *args], cwd=proj, lang=lang)
+        try:
+            import self_update as _su  # noqa: WPS433
+            _su.register_project(proj)
+        except Exception:
+            pass
+        return rc
 
     if cmd == "ci-check":
         check_py = SCRIPTS_DIR / "check_install.py"
