@@ -2,7 +2,9 @@
 
 > **Language:** English | [Italiano](INSTALL.it.md)
 
-Operational guide to install **HARNKIT** (`harnkit` + `caveman` + `team-memory-mcp`) from `dist/harnkit.zip` or this Git repository on **Windows, macOS, or Linux**.
+Operational guide to install **HARNKIT** (`harnkit` + `caveman` + `team-memory-mcp`) from `dist/harnkit.zip` or this Git repository on **Windows, Linux, or macOS (best-effort)**.
+
+> **CI Verification:** Automated tests run on **Windows** and **Linux**. **macOS** is not tested in CI due to runner environment availability.
 
 ---
 

@@ -2,7 +2,9 @@
 
 > **Language:** English | [Italiano](README.it.md)
 
-A **zero-dependency** (Python 3.10+ stdlib-only), cross-OS (**Windows / macOS / Linux**) toolkit that makes any project **independent of the AI coding harness** (**Antigravity, Claude Code, GitHub Copilot, Codex, Kiro, Cursor**) with:
+A **zero-dependency** (Python 3.10+ stdlib-only), cross-OS (**Windows / Linux**, plus best-effort **macOS**) toolkit that makes any project **independent of the AI coding harness** (**Antigravity, Claude Code, GitHub Copilot, Codex, Kiro, Cursor**) with:
+
+> **CI Verification:** Automated tests run on **Windows** and **Linux** (`ubuntu-latest`, `windows-latest`). **macOS** is not tested in CI due to runner environment availability.
 
 1. **Personal Local Long-Term Memory (LTM)** persistent across sessions (`ltm/`).
 2. **Structured Enterprise Documentation** shared in Git (`docs/`), with a single consistent schema for the whole team.
