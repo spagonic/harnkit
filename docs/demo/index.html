@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>HARNKIT (formerly AI-KIT) — Interactive Animated Walkthrough</title>
+<title>HARNKIT — Enterprise Tutorial &amp; Interactive Guide</title>
 <style>
   :root {
     --bg: #070d19;
@@ -51,11 +51,11 @@
     background: var(--panel-2); color: var(--text);
     border: 1px solid var(--border); border-radius: 8px;
     padding: 7px 12px; font-size: 13px; cursor: pointer;
-    transition: border-color .15s, transform .12s;
+    transition: border-color .15s;
   }
   button:hover { border-color: var(--cyan); }
   button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
-  .shell { flex: 1; display: grid; grid-template-columns: 270px 1fr; min-height: 0; }
+  .shell { flex: 1; display: grid; grid-template-columns: 290px 1fr; min-height: 0; }
   aside {
     border-right: 1px solid var(--border);
     background: rgba(15,23,42,.75);
@@ -63,10 +63,10 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
   }
   .chap {
-    padding: 9px 11px;
+    padding: 8px 11px;
     border-radius: 8px;
     border: 1px solid transparent;
     cursor: pointer;
@@ -74,32 +74,32 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     color: var(--muted);
   }
   .chap:hover { background: var(--panel-2); color: var(--text); }
   .chap.active { background: rgba(56,189,248,.14); border-color: rgba(56,189,248,.4); color: var(--text); font-weight: 600; }
-  .chap small { font-size: 11px; opacity: .75; }
   main {
-    padding: 28px 36px;
+    padding: 26px 36px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 18px;
   }
-  .scene { animation: fadeSlide .35s ease; max-width: 1120px; width: 100%; margin: 0 auto; }
+  .scene { animation: fadeSlide .25s ease; max-width: 1100px; width: 100%; margin: 0 auto; }
   @keyframes fadeSlide {
-    from { opacity: 0; transform: translateY(10px); }
+    from { opacity: 0; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }
   }
   .kicker { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); font-weight: 700; margin-bottom: 6px; }
-  h1 { margin: 0 0 10px; font-size: 32px; line-height: 1.18; }
-  .lead { margin: 0 0 18px; color: var(--muted); font-size: 16px; line-height: 1.55; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  h1 { margin: 0 0 10px; font-size: 30px; line-height: 1.2; }
+  .lead { margin: 0 0 18px; color: var(--muted); font-size: 15.5px; line-height: 1.55; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-bottom: 18px; }
   .card {
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 16px;
+    padding: 15px 16px;
   }
   .card h3 { margin: 0 0 8px; font-size: 15px; color: var(--cyan); }
   .card p, .card li { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
@@ -108,24 +108,28 @@
     background: #050a14;
     border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 16px 18px;
+    padding: 15px 18px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 13px;
     line-height: 1.55;
     white-space: pre-wrap;
     color: #cbd5e1;
-    box-shadow: 0 14px 40px rgba(0,0,0,.35);
+    box-shadow: 0 12px 32px rgba(0,0,0,.35);
+    margin-bottom: 14px;
   }
   .term .cmd { color: #38bdf8; font-weight: 700; }
   .term .ok { color: #10b981; }
   .term .warn { color: #f59e0b; }
   .hero-img {
+    display: block;
     width: 100%;
-    max-height: 390px;
-    object-fit: cover;
+    height: auto;
+    max-height: 520px;
+    object-fit: contain;
+    background: #050a14;
     border-radius: 14px;
     border: 1px solid var(--border);
-    box-shadow: 0 18px 44px rgba(0,0,0,.45);
+    box-shadow: 0 16px 40px rgba(0,0,0,.45);
     margin-bottom: 16px;
   }
   footer {
@@ -137,9 +141,9 @@
     gap: 14px;
   }
   .bar-wrap { flex: 1; height: 6px; background: var(--panel-2); border-radius: 999px; overflow: hidden; }
-  .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--emerald)); transition: width .25s linear; }
-  .timer { font-size: 12px; color: var(--muted); min-width: 110px; text-align: right; }
-  @media (max-width: 840px) {
+  .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--emerald)); transition: width .25s ease; }
+  .step-lbl { font-size: 12px; color: var(--muted); min-width: 90px; text-align: right; }
+  @media (max-width: 860px) {
     .shell { grid-template-columns: 1fr; grid-template-rows: 170px 1fr; }
     aside { border-right: 0; border-bottom: 1px solid var(--border); }
   }
@@ -149,12 +153,11 @@
 <header>
   <div class="brand">
     <strong style="font-size:16px;letter-spacing:.06em;">HARNKIT</strong>
-    <span class="badge">FORMERLY AI-KIT · ~7 MIN</span>
+    <span class="badge">ENTERPRISE TUTORIAL · v1.1.0</span>
   </div>
   <div class="controls">
-    <button id="btnPlay" class="primary" onclick="togglePlay()">▶ Auto-Play</button>
     <button onclick="prev()">← Prev</button>
-    <button onclick="next()">Next →</button>
+    <button class="primary" onclick="next()">Next →</button>
     <button id="btnLang" onclick="toggleLang()">IT / EN</button>
   </div>
 </header>
@@ -166,174 +169,221 @@
 
 <footer>
   <div class="bar-wrap"><div class="bar-fill" id="progressBar"></div></div>
-  <div class="timer" id="timerLabel">01 / 10 · 40s</div>
+  <div class="step-lbl" id="stepLabel">01 / 14</div>
 </footer>
 
 <script>
 const SCENES = [
   {
-    sec: 40,
-    it: { title: "1. Cos'è HARNKIT", sub: "0:40" },
-    en: { title: "1. What is HARNKIT", sub: "0:40" },
+    it: "1. Cos'è HARNKIT & Architettura",
+    en: "1. What is HARNKIT & Architecture",
     render: (L) => `
       <div class="kicker">${L==='it'?'PANORAMICA & ARCHITETTURA':'OVERVIEW & ARCHITECTURE'}</div>
       <h1>${L==='it'?'Toolkit Harness-Indipendente, Zero Dipendenze':'Harness-Independent, Zero-Dependency Toolkit'}</h1>
       <p class="lead">${L==='it'
-        ? 'Python 3.10+ stdlib-only. Unifica Antigravity, Claude Code, Copilot, Codex, Kiro e Cursor con memoria persistente (LTM), docs Enterprise in Git, Team Memory MCP 2.0 e sicurezza integrata.'
-        : 'Python 3.10+ stdlib-only. Unifies Antigravity, Claude Code, Copilot, Codex, Kiro, and Cursor with persistent LTM memory, Git Enterprise Docs, Team Memory MCP 2.0, and built-in security.'}</p>
-      <img class="hero-img" src="../assets/ai-kit-architecture-hero.jpg" alt="AI-KIT Architecture" />
+        ? 'Python 3.10+ stdlib-only. Unifica Antigravity, Claude Code, Copilot, Codex, Kiro e Cursor con memoria persistente (LTM), docs Enterprise in Git, Team Memory MCP 2.0 e governance completa.'
+        : 'Python 3.10+ stdlib-only. Unifies Antigravity, Claude Code, Copilot, Codex, Kiro, and Cursor with persistent LTM memory, Git Enterprise Docs, Team Memory MCP 2.0, and full governance.'}</p>
+      <img class="hero-img" src="../assets/ai-kit-architecture-hero.jpg" alt="HARNKIT Architecture" />
       <div class="grid">
-        <div class="card"><h3>4 Pilastri</h3><p>LTM locale JSONL · Docs Git strutturati · Team Memory MCP 2.0 (<code>2026-07-28</code> Livello 1) · Sicurezza, Backup & Telemetria reale.</p></div>
-        <div class="card"><h3>Zero Lock-in &amp; Rename Safe</h3><p>Nessun server obbligatorio. Rename da AI-KIT con redirect GitHub e banner automatico in <code>harnkit update</code> (alias <code>ai-kit</code> attivo).</p></div>
+        <div class="card"><h3>4 Pilastri</h3><p>LTM locale JSONL · Docs Git strutturati · Team Memory MCP 2.0 (<code>2026-07-28</code> Livello 1) · Sicurezza, Telemetria reale &amp; Test Report.</p></div>
+        <div class="card"><h3>Zero Lock-in</h3><p>Nessun server obbligatorio, nessun binario proprietario: funziona subito su Windows, macOS e Linux.</p></div>
       </div>`
   },
   {
-    sec: 35,
-    it: { title: "2. Installazione 1-Line", sub: "0:35" },
-    en: { title: "2. 1-Line Install", sub: "0:35" },
+    it: "2. Installazione 1-Line & Prerequisiti",
+    en: "2. 1-Line Install & Prerequisites",
     render: (L) => `
       <div class="kicker">${L==='it'?'INSTALLAZIONE GLOBALE':'GLOBAL INSTALLATION'}</div>
       <h1>${L==='it'?'Setup sulla macchina in un comando':'One-Command Machine Setup'}</h1>
       <p class="lead">${L==='it'
-        ? 'Installa le skill globali (~/.agents/skills/) e registra il comando globale harnkit nel terminale.'
-        : 'Installs global skills (~/.agents/skills/) and registers the global harnkit terminal command.'}</p>
+        ? 'Installa le skill globali (~/.agents/skills/{harnkit,caveman,team-memory-mcp}) e registra il comando globale harnkit (con alias di compatibilità ai-kit).'
+        : 'Installs global skills (~/.agents/skills/{harnkit,caveman,team-memory-mcp}) and registers the global harnkit command (plus ai-kit legacy alias).'}</p>
       <div class="term"><span class="cmd"># Linux / macOS</span>
 curl -fsSL https://raw.githubusercontent.com/spagonic/harnkit/main/install.sh | sh
 
 <span class="cmd"># Windows (PowerShell)</span>
 irm https://raw.githubusercontent.com/spagonic/harnkit/main/install.ps1 | iex
 
-<span class="cmd"># Verifica prerequisiti & stato</span>
+<span class="cmd"># Verifica prerequisiti &amp; stato</span>
 harnkit prereqs
 <span class="ok">[OK] Python 3.13 · Git · gh · global skills aligned</span></div>`
   },
   {
-    sec: 45,
-    it: { title: "3. Istanziazione su Progetto", sub: "0:45" },
-    en: { title: "3. Project Setup", sub: "0:45" },
+    it: "3. Onboarding su Progetto Nuovo o Esistente",
+    en: "3. New or Existing Project Onboarding",
     render: (L) => `
-      <div class="kicker">harnkit setup · PROFILO ENTERPRISE</div>
-      <h1>${L==='it'?'Attivare HARNKIT su progetto nuovo o esistente':'Initialize HARNKIT on New or Existing Repos'}</h1>
+      <div class="kicker">harnkit setup --profile enterprise</div>
+      <h1>${L==='it'?'Istanziazione sicura su qualsiasi repository':'Safe Setup on Any Repository'}</h1>
       <p class="lead">${L==='it'
-        ? 'Non sovrascrive mai i tuoi .md esistenti: crea backup preventivo, genera wrapper cross-harness (AGENTS.md, CLAUDE.md, Copilot) e configura LTM + docs + MCP.'
-        : 'Never overwrites existing .md files: creates a backup first, generates cross-harness wrappers, and sets up LTM + docs + MCP.'}</p>
-      <div class="term"><span class="cmd">harnkit setup . --profile enterprise</span>
-<span class="ok">[BACKUP] .ai-kit-backup/20261215-090558 (12 files)</span>
-<span class="ok">[DOCS]   scaffolded missing templates (existing .md untouched)</span>
-<span class="ok">[LTM]    initialized ltm/store/*.jsonl & ltm/runtime/last-recall.md</span>
-<span class="ok">[MCP]    configured .mcp.json (team-memory-mcp)</span>
-<span class="ok">[WRAP]   AGENTS.md · CLAUDE.md · .github/copilot-instructions.md</span></div>`
+        ? 'I file .md già presenti in docs/ non vengono mai sovrascritti: setup aggiunge solo i template mancanti dopo aver creato un backup preventivo in .ai-kit-backup/.'
+        : 'Existing docs/*.md files are never overwritten: setup only adds missing structured templates after creating a backup in .ai-kit-backup/.'}</p>
+      <div class="term"><span class="cmd">harnkit setup /percorso/progetto --profile enterprise \
+  --team-git-url "https://github.com/org/team-memory.git" \
+  --team-branch main --team-subdir docs</span>
+<span class="ok">[BACKUP] .ai-kit-backup/20261215-103000 (12 files)</span>
+<span class="ok">[DOCS]   added missing templates (existing .md untouched)</span>
+<span class="ok">[LTM]    initialized ltm/store/*.jsonl &amp; ltm/runtime/last-recall.md</span>
+<span class="ok">[MCP]    configured .mcp.json &amp; .vscode/mcp.json (team-memory-mcp)</span>
+<span class="ok">[POLICY] ai-kit.policy.json provisioned</span></div>`
   },
   {
-    sec: 45,
-    it: { title: "4. Ciclo Sessione & Caveman", sub: "0:45" },
-    en: { title: "4. Session Loop & Caveman", sub: "0:45" },
+    it: "4. Sync Multi-Harness & Provenienza",
+    en: "4. Multi-Harness Sync & Provenance",
     render: (L) => `
-      <div class="kicker">SESSION START · SESSION END · 🦴 CAVEMAN</div>
-      <h1>${L==='it'?'Continuità tra sessioni e risparmio token':'Cross-Session Continuity & Token Savings'}</h1>
+      <div class="kicker">harnkit sync</div>
+      <h1>${L==='it'?'Tutti gli AI tool allineati su un solo standard':'All AI Harnesses Aligned on One Standard'}</h1>
+      <p class="lead">${L==='it'
+        ? 'Verifica se le skill globali e i wrapper locali (AGENTS.md, CLAUDE.md, .github/copilot-instructions.md) sono allineati, apponendo marker di provenienza.'
+        : 'Checks whether global skills and local harness wrappers (AGENTS.md, CLAUDE.md, .github/copilot-instructions.md) are aligned, stamping provenance markers.'}</p>
+      <div class="term"><span class="cmd">harnkit sync --apply</span>
+<span class="ok">  skill   harnkit            ALIGNED</span>
+<span class="ok">  skill   caveman            ALIGNED</span>
+<span class="ok">  skill   team-memory-mcp    ALIGNED</span>
+<span class="ok">  harness AGENTS.md                        ALIGNED</span>
+<span class="ok">  harness CLAUDE.md                        ALIGNED (ai-kit-local @ 2026-12-15T10:15:00Z)</span>
+<span class="ok">  harness .github/copilot-instructions.md  ALIGNED (ai-kit-local @ 2026-12-15T10:15:00Z)</span></div>`
+  },
+  {
+    it: "5. Ciclo di Sessione & Caveman Mode",
+    en: "5. Session Loop & Caveman Mode",
+    render: (L) => `
+      <div class="kicker">INIZIO SESSIONE · FINE SESSIONE · 🦴 CAVEMAN</div>
+      <h1>${L==='it'?'Continuità tra sessioni e -75% token':'Cross-Session Continuity &amp; Token Savings'}</h1>
       <div class="grid">
-        <div class="card"><h3>INIZIO SESSIONE / SESSION START</h3><ul><li>Check versione HARNKIT (TTL 12h)</li><li>Carica <code>last-recall.md</code> + <code>docs/</code></li><li>Auto-pull <code>team-memory</code> + check <code>doc-merge --shared</code></li></ul></div>
-        <div class="card"><h3>FINE SESSIONE / SESSION END</h3><ul><li>Riepilogo unico <code>[LOCAL]</code> vs <code>[SHARED]</code></li><li>Una sola conferma utente</li><li>Checkpoint LTM + check backup &gt;7 giorni</li></ul></div>
+        <div class="card"><h3>INIZIO SESSIONE / SESSION START</h3><ul><li>Check versione HARNKIT (TTL 12h)</li><li>Legge <code>last-recall.md</code> + <code>docs/</code></li><li>Auto-pull <code>team-memory</code> + check <code>doc-merge --shared</code></li></ul></div>
+        <div class="card"><h3>FINE SESSIONE / SESSION END</h3><ul><li>Riepilogo unico <code>[LOCAL]</code> vs <code>[SHARED]</code></li><li>Una sola conferma utente prima di scrivere</li><li>Checkpoint LTM + check backup &gt;7 giorni</li></ul></div>
       </div>
       <div class="term"><span class="cmd">🦴 INIZIO SESSIONE</span>
 <span class="ok">[SYNC] 2 nuovi ADR da Alice; 0 conflitti rilevati.</span>
 <span class="ok">[LTM]  last-recall.md caricato (3 thread aperti).</span></div>`
   },
   {
-    sec: 50,
-    it: { title: "5. LTM ↔ Docs, Promote & Doc-Merge", sub: "0:50" },
-    en: { title: "5. LTM ↔ Docs, Promote & Doc-Merge", sub: "0:50" },
+    it: "6. Local LTM Explorer (Web UI)",
+    en: "6. Local LTM Explorer (Web UI)",
     render: (L) => `
-      <div class="kicker">KNOWLEDGE LIFECYCLE</div>
-      <h1>${L==='it'?'Da memoria locale LTM a conoscenza condivisa senza conflitti':'From Local LTM to Conflict-Free Shared Docs'}</h1>
-      <img class="hero-img" src="../assets/ai-kit-knowledge-flow.jpg" alt="Knowledge Lifecycle" />
+      <div class="kicker">harnkit local-doc · 127.0.0.1</div>
+      <h1>${L==='it'?'Memoria operativa locale e Harmonize':'Local Operational Memory &amp; Harmonize'}</h1>
+      <p class="lead">${L==='it'
+        ? 'Esplora checkpoint, thread aperti, sessioni ed eventi JSONL, confronta il contesto sintetico last-recall.md e compatta i record duplicati con Harmonize.'
+        : 'Browse JSONL checkpoints, open threads, sessions, and events, inspect synthetic last-recall.md, and deduplicate records with Harmonize.'}</p>
+      <img class="hero-img" src="../assets/ui-local-doc.png" alt="Local LTM Explorer" />
+      <div class="term"><span class="cmd">harnkit local-doc</span>
+<span class="cmd">harnkit ltm harmonize --keep-last 20 --compact --confirm</span></div>`
+  },
+  {
+    it: "7. Knowledge Lifecycle: Promote & Doc-Merge",
+    en: "7. Knowledge Lifecycle: Promote & Doc-Merge",
+    render: (L) => `
+      <div class="kicker">harnkit promote · harnkit doc-merge</div>
+      <h1>${L==='it'?'Da appunti LTM a doc condivisa senza conflitti':'From Local LTM to Conflict-Free Shared Docs'}</h1>
+      <img class="hero-img" src="../assets/ai-kit-knowledge-flow.jpg" alt="HARNKIT Knowledge Lifecycle" />
       <div class="term"><span class="cmd">harnkit promote --id chk_014 --target docs/decisions.md</span>
 <span class="ok">[SECRET-SCAN] 0 secrets/PII</span>
-<span class="ok">[PROMOTED] chk_014 -> docs/decisions.md (author: Alice &lt;alice@org.com&gt;)</span>
+<span class="ok">[PROMOTED] chk_014 -&gt; docs/decisions.md (author: Alice &lt;alice@org.com&gt;)</span>
 
 <span class="cmd">harnkit doc-merge --shared --apply</span>
 <span class="ok">[DOC-MERGE] scanned=59 | IDENTICAL=1 REDUNDANT=0 CONFLICT=1 BROKEN_LINK=0</span>
-<span class="warn">[CONFLICT] docs/config.md (API Port): Alice "8080" vs Bob "9090" -> scelta richiesta</span></div>`
+<span class="warn">[CONFLICT] docs/config.md (API Port): Alice "8080" vs Bob "9090" -&gt; scelta richiesta</span></div>`
   },
   {
-    sec: 40,
-    it: { title: "6. Shared Docs & Filtro Account", sub: "0:40" },
-    en: { title: "6. Shared Docs & Account Filter", sub: "0:40" },
+    it: "8. Conflitti Live Multi-Utente (LTM & MCP)",
+    en: "8. Live Multi-User Conflict Detection",
     render: (L) => `
-      <div class="kicker">TEAM MEMORY MCP 2.0 & WEB UI</div>
-      <h1>${L==='it'?'Collaborazione live con attribuzione Git':'Live Team Collaboration with Git Attribution'}</h1>
-      <div class="grid">
-        <div class="card"><h3>MCP 2.0 (2026-07-28) Livello 1</h3><p><code>server/discover</code> stateless, <code>_meta.protocolVersion</code> e cache hint <code>ttlMs</code> su <code>tools/list</code>, retrocompatibile con <code>2024-11-05</code>.</p></div>
-        <div class="card"><h3>Web UI con Filtro Account</h3><p><code>harnkit shared-doc</code> estrae gli autori Git (<code>Name &lt;email&gt;</code>) e permette di filtrare per Progetto, Cartella e <strong>Account Git</strong>.</p></div>
-      </div>
+      <div class="kicker">PREVENZIONE CONTRADDIZIONI IN TEMPO REALE</div>
+      <h1>${L==='it'?'Segnalazione immediata su decisioni opposte':'Immediate Conflict Alerts at Write Time'}</h1>
+      <p class="lead">${L==='it'
+        ? 'Sia ltm.py checkpoint sia team-memory-mcp (record_decision / record_lesson) confrontano il nuovo contenuto con la storia esistente e segnalano subito valori o regole opposte.'
+        : 'Both ltm.py checkpoint and team-memory-mcp (record_decision / record_lesson) compare new entries against existing history and flag opposing values or rules.'}</p>
+      <div class="term"><span class="cmd"># Alice registra porta 8080 su repo Git condiviso; Bob prova a registrare 9090:</span>
+<span class="warn">{
+  "id": "ADR-0002",
+  "file": "docs/decisions.md",
+  "conflicts": [{ "existing": "ADR-0001: API Port Policy", "similarity": 0.78 }]
+}</span></div>`
+  },
+  {
+    it: "9. Shared Team Docs & Filtro Account Git",
+    en: "9. Shared Team Docs & Git Account Filter",
+    render: (L) => `
+      <div class="kicker">harnkit shared-doc · #authorFilter</div>
+      <h1>${L==='it'?'Documentazione condivisa con attribuzione autore':'Shared Team Docs with Author Attribution'}</h1>
+      <p class="lead">${L==='it'
+        ? 'Cerca nei documenti condivisi su Git (decisions, lessons, architecture, handoffs) filtrando per Progetto, Cartella e Account Git.'
+        : 'Search shared Git team docs (decisions, lessons, architecture, handoffs) filtering by Project, Folder, and Git Account.'}</p>
       <img class="hero-img" src="../assets/ui-shared-doc.png" alt="Shared Team Docs Web UI" />
       <div class="term"><span class="cmd">harnkit shared-doc --pull</span>
-<span class="ok">[WEB] http://127.0.0.1:8765 — filters: Project | Folder | Account (Alice, Bob)</span></div>`
+<span class="cmd">harnkit digest</span></div>`
   },
   {
-    sec: 40,
-    it: { title: "7. Sync & Provenienza Harness", sub: "0:40" },
-    en: { title: "7. Harness Sync & Provenance", sub: "0:40" },
+    it: "10. MCP 2024-11-05 + MCP 2.0 (2026-07-28)",
+    en: "10. MCP 2024-11-05 + MCP 2.0 (2026-07-28)",
     render: (L) => `
-      <div class="kicker">harnkit sync</div>
-      <h1>${L==='it'?'Tutti gli AI tool allineati con provenienza tracciata':'All Harnesses Aligned with Tracked Provenance'}</h1>
-      <div class="term"><span class="cmd">harnkit sync --apply</span>
-<span class="ok">  skill   harnkit            ALIGNED</span>
-<span class="ok">  skill   caveman            ALIGNED</span>
-<span class="ok">  skill   team-memory-mcp    ALIGNED</span>
-<span class="ok">  harness AGENTS.md                        ALIGNED</span>
-<span class="ok">  harness CLAUDE.md                        ALIGNED (ai-kit-local @ 2026-12-15T09:10:00Z)</span>
-<span class="ok">  harness .github/copilot-instructions.md  ALIGNED (ai-kit-local @ 2026-12-15T09:10:00Z)</span></div>`
+      <div class="kicker">team-memory-mcp/server.py</div>
+      <h1>${L==='it'?'Protocollo MCP dual-version su stdio zero-dipendenze':'Dual-Version MCP Protocol over Zero-Dep stdio'}</h1>
+      <div class="grid">
+        <div class="card"><h3>MCP 2.0 (2026-07-28) Livello 1</h3><p>Supporta <code>server/discover</code> stateless, negoziazione <code>_meta.protocolVersion</code> e cache hint <code>ttlMs: 300000</code> su <code>tools/list</code>.</p></div>
+        <div class="card"><h3>Retrocompatibilità 2024-11-05</h3><p>Mantiene intatto handshake <code>initialize</code> per tutti i client IDE attuali, più fallback branch automatico su conflitti Git.</p></div>
+      </div>
+      <div class="term"><span class="cmd">harnkit mcp-probe --project .</span>
+<span class="ok">[OK] team-memory: 6 tools · protocols=[2026-07-28, 2025-11-25, 2024-11-05]</span></div>`
   },
   {
-    sec: 45,
-    it: { title: "8. Governance, Backup & Secret Guard", sub: "0:45" },
-    en: { title: "8. Governance, Backup & Secret Guard", sub: "0:45" },
+    it: "11. Backup Esterni & Backup Manager",
+    en: "11. External Backups & Backup Manager",
+    render: (L) => `
+      <div class="kicker">harnkit backup · ~/.ai-kit-backups/</div>
+      <h1>${L==='it'?'Snapshot fuori da Git prima di ogni modifica':'Out-of-Git Snapshots Before Every Edit'}</h1>
+      <p class="lead">${L==='it'
+        ? 'Ogni modifica al progetto è preceduta da backup esterno. La Web UI permette ricerca per scope/progetto/età e purge controllato (>7 giorni).'
+        : 'Every edit is preceded by an external backup. The Web UI supports filtering by scope/project/age and selective purge (>7 days).'}</p>
+      <img class="hero-img" src="../assets/ui-backup.png" alt="Backup Manager Web UI" />
+      <div class="term"><span class="cmd">harnkit backup --reason "pre-refactor"</span></div>`
+  },
+  {
+    it: "12. Sicurezza: Secret Guard, Git Hooks & CI",
+    en: "12. Security: Secret Guard, Git Hooks & CI",
     render: (L) => `
       <div class="kicker">SECURE BY DESIGN</div>
-      <h1>${L==='it'?'Backup esterni, Git Hooks e Gate CI':'External Backups, Git Hooks & CI Gates'}</h1>
-      <img class="hero-img" src="../assets/ai-kit-governance-telemetry.jpg" alt="Governance and Telemetry" />
-      <div class="term"><span class="cmd">harnkit hooks install</span>   <span class="ok"># pre-commit (secret_guard) + pre-push (ci-check)</span>
-<span class="cmd">harnkit ci-check</span>        <span class="ok"># strict install check + org policy + secret scan</span>
-<span class="cmd">harnkit backup --reason "pre-refactor"</span>  <span class="ok"># snapshot fuori Git + Web UI purge</span></div>`
+      <h1>${L==='it'?'Blocco segreti/PII e gate CI aziendale':'Secret/PII Blocking &amp; Enterprise CI Gate'}</h1>
+      <img class="hero-img" src="../assets/ai-kit-governance-telemetry.jpg" alt="HARNKIT Governance &amp; Telemetry" />
+      <div class="term"><span class="cmd">harnkit hooks install</span>     <span class="ok"># pre-commit (secret-scan --staged) + pre-push (ci-check)</span>
+<span class="cmd">harnkit secret-scan --staged</span>
+<span class="cmd">harnkit ci-check</span>          <span class="ok"># strict install check + ai-kit.policy.json + secret scan</span></div>`
   },
   {
-    sec: 45,
-    it: { title: "9. Telemetria Reale da Transcript", sub: "0:45" },
-    en: { title: "9. Real Transcript Telemetry", sub: "0:45" },
+    it: "13. Telemetria Reale & Observability UI",
+    en: "13. Real Transcript Telemetry & Observability UI",
     render: (L) => `
-      <div class="kicker">harnkit telemetry · ZERO STIME FINTE</div>
-      <h1>${L==='it'?'Dati reali dai log locali degli harness':'Real Metrics from Local Harness Transcripts'}</h1>
+      <div class="kicker">harnkit telemetry --web · harnkit observability</div>
+      <h1>${L==='it'?'Dashboard reale dai log locali degli harness':'Real Visual Dashboard from Local Transcripts'}</h1>
       <p class="lead">${L==='it'
-        ? 'Scanner read-only su Claude Code, Codex, Kiro, Copilot e Antigravity: legge token API reali, tool calls ed errori senza salvare prompt.'
-        : 'Read-only scanner across Claude Code, Codex, Kiro, Copilot, and Antigravity: reads real API tokens, tool calls, and errors without storing prompts.'}</p>
-      <div class="term"><span class="cmd">harnkit telemetry</span>
-<span class="ok">[TELEMETRY] window=30d | sessions=7 tool_calls=292 errors=0 | in=201529 out=737 cache_read=172416</span>
-  - codex        sessions=1 calls=6   in=201529 out=737
-  - antigravity  sessions=3 calls=284 skills={'ai-kit': 96, 'caveman': 3}</div>`
+        ? 'Scanner read-only su Claude Code, Codex, Kiro, Copilot e Antigravity (zero ritenzione prompt): mostra KPI reali e grafici per provider e skill dentro Observability Web UI.'
+        : 'Read-only scanner across Claude Code, Codex, Kiro, Copilot, and Antigravity (zero prompt retention): renders real KPIs and charts inside Observability Web UI.'}</p>
+      <img class="hero-img" src="../assets/ui-observability.png" alt="Observability Web UI" />
+      <div class="term"><span class="cmd">harnkit telemetry</span>        <span class="ok"># riepilogo CLI</span>
+<span class="cmd">harnkit telemetry --web</span>  <span class="ok"># apre Web UI con KPI Cards + grafici Provider &amp; Skill (7d/30d/90d)</span></div>`
   },
   {
-    sec: 40,
-    it: { title: "10. Test Report Automatico & Benefici", sub: "0:40" },
-    en: { title: "10. Automated Test Report & ROI", sub: "0:40" },
+    it: "14. Test Report Automatico & Migrazione AI-KIT",
+    en: "14. Automated Test Report & AI-KIT Migration",
     render: (L) => `
-      <div class="kicker">python scripts/test_report.py</div>
-      <h1>${L==='it'?'Verifica continua e report automatico':'Continuous Verification & Automatic Reporting'}</h1>
+      <div class="kicker">scripts/test_report.py · harnkit update</div>
+      <h1>${L==='it'?'Verifica continua e upgrade sicuro da AI-KIT':'Continuous Verification &amp; Safe AI-KIT Upgrade'}</h1>
       <div class="grid">
-        <div class="card"><h3>Report Automatico</h3><p>Ad ogni run (locale o GitHub Actions CI) genera <code>ltm/reports/test-report-latest.md</code> e <code>.json</code> con dettaglio per test e durata.</p></div>
-        <div class="card"><h3>Risultato Verificato</h3><p><code>verify_ai_kit.py</code> PASS · <code>ltm selftest</code> PASS · <code>MCP selftest</code> PASS · <strong>15/15 E2E &amp; Unit Test PASS</strong> (incluso multi-utente Git).</p></div>
+        <div class="card"><h3>Report Automatico (15/15 PASS)</h3><p>Esegue <code>verify_ai_kit.py</code>, <code>ltm selftest</code>, <code>MCP selftest</code> e 15 test E2E/unit salvando <code>ltm/reports/test-report-latest.md</code> + CI Summary.</p></div>
+        <div class="card"><h3>Upgrade da AI-KIT &lt; 1.1.0</h3><p><code>harnkit update --scan-dir ~/projects</code> aggiorna skill e repository locali mostrando il banner di migrazione da AI-KIT.</p></div>
       </div>
       <div class="term"><span class="cmd">python scripts/test_report.py</span>
-<span class="ok"># Overall Verdict: PASS (15/15 PASS) -> ltm/reports/test-report-latest.md</span></div>`
+<span class="ok"># Overall Verdict: PASS (15/15 PASS) -&gt; ltm/reports/test-report-latest.md</span></div>`
   }
 ];
 
-let idx = 0, playing = false, lang = 'it', remaining = SCENES[0].sec, timer = null;
+let idx = 0, lang = 'it';
 
 function renderChapters() {
   document.getElementById('chapters').innerHTML = SCENES.map((s, i) => `
     <div class="chap ${i===idx?'active':''}" onclick="go(${i})">
-      <span>${s[lang].title}</span><small>${s[lang].sub}</small>
+      <span>${s[lang]}</span>
     </div>`).join('');
 }
 
@@ -341,47 +391,18 @@ function renderScene() {
   const s = SCENES[idx];
   document.getElementById('stage').innerHTML = `<div class="scene">${s.render(lang)}</div>`;
   renderChapters();
-  updateFooter();
+  document.getElementById('progressBar').style.width = `${Math.round(((idx + 1) / SCENES.length) * 100)}%`;
+  document.getElementById('stepLabel').textContent = `${String(idx+1).padStart(2,'0')} / ${SCENES.length}`;
 }
 
-function updateFooter() {
-  const s = SCENES[idx];
-  const pct = Math.round(((s.sec - remaining) / s.sec) * 100);
-  document.getElementById('progressBar').style.width = `${playing ? pct : Math.round(((idx + 1) / SCENES.length) * 100)}%`;
-  document.getElementById('timerLabel').textContent = `${String(idx+1).padStart(2,'0')} / ${SCENES.length} · ${remaining}s`;
-}
-
-function go(i) {
-  idx = (i + SCENES.length) % SCENES.length;
-  remaining = SCENES[idx].sec;
-  renderScene();
-}
+function go(i) { idx = (i + SCENES.length) % SCENES.length; renderScene(); }
 function next() { go(idx + 1); }
 function prev() { go(idx - 1); }
-
-function togglePlay() {
-  playing = !playing;
-  document.getElementById('btnPlay').textContent = playing ? '⏸ Pause' : '▶ Auto-Play';
-  if (playing && !timer) {
-    timer = setInterval(() => {
-      if (!playing) return;
-      remaining -= 1;
-      if (remaining <= 0) next();
-      else updateFooter();
-    }, 1000);
-  }
-  updateFooter();
-}
-
-function toggleLang() {
-  lang = lang === 'it' ? 'en' : 'it';
-  renderScene();
-}
+function toggleLang() { lang = lang === 'it' ? 'en' : 'it'; renderScene(); }
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') next();
   else if (e.key === 'ArrowLeft') prev();
-  else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
 });
 
 renderScene();
