@@ -43,9 +43,11 @@ def check_sync_status(
     src_root = (source_root or Path(__file__).resolve().parent.parent.parent).expanduser().resolve()
 
     skills_status: list[dict[str, Any]] = []
+    entry_files = {"harnkit": "SKILL.md", "caveman": "SKILL.md", "team-memory-mcp": "server.py"}
     for name in ("harnkit", "caveman", "team-memory-mcp"):
-        installed = s_root / name / "SKILL.md"
-        repo_src = src_root / name / "SKILL.md"
+        entry = entry_files[name]
+        installed = s_root / name / entry
+        repo_src = src_root / name / entry
         if not installed.is_file():
             state = "MISSING"
         elif repo_src.is_file() and _sha256_text(installed.read_text(encoding="utf-8", errors="replace")) != _sha256_text(repo_src.read_text(encoding="utf-8", errors="replace")):
@@ -168,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     for hr in st["harnesses"]:
         prov = f" ({hr['provenance']['source']} @ {hr['provenance']['synced']})" if hr.get("provenance") else ""
         print(f"  harness {hr['file']:<32} {hr['status']}{prov}")
+    if all(hr["status"] == "MISSING" for hr in st["harnesses"]):
+        print(f"[INFO] Nessun progetto HARNKIT trovato in {st['project']} (esegui `harnkit setup <progetto>` dentro una repo).")
     return 0
 
 

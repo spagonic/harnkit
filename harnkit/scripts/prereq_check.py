@@ -193,7 +193,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
-        hdr = "AI-KIT Pre-Check Prerequisiti" if lang == "it" else "AI-KIT Prerequisites Pre-Check"
+        hdr = "HARNKIT Pre-Check Prerequisiti" if lang == "it" else "HARNKIT Prerequisites Pre-Check"
         print(f"{hdr} (OS: {report['os']}, lang: {lang})\n")
         for c in report["checks"]:
             tag = "OK" if c["ok"] else ("MISS" if c["required"] else "OPT")
