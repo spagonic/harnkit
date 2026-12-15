@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 
 def rpc(proc, msg_id, method, params=None):
@@ -44,7 +45,10 @@ def main() -> int:
         a.args = open(a.args_file, encoding="utf-8-sig").read()
     cfg = json.load(open(a.config, encoding="utf-8"))
     srv = (cfg.get("servers") or cfg.get("mcpServers"))[a.server]
-    env = {**os.environ, **srv.get("env", {})}
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", **srv.get("env", {})}
     proc = subprocess.Popen([srv["command"], *srv.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, env=env, encoding="utf-8")
     try:

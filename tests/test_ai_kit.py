@@ -1105,6 +1105,92 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_mcp_probe_and_windows_utf8_stdio(self) -> None:
+        """Verify mcp_probe.py Path import and team-memory-mcp UTF-8 stdio on Windows/cp1252."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bare_repo = base / "remote.git"
+            cache_dir = base / "cache"
+            subprocess.run(["git", "init", "--bare", str(bare_repo)], check=True, capture_output=True)
+
+            # 1. Direct stdio invocation of server.py WITHOUT PYTHONIOENCODING (simulates Windows cp1252 host)
+            env_no_utf8 = {k: v for k, v in os.environ.items() if k.upper() != "PYTHONIOENCODING"}
+            env_no_utf8["PYTHONIOENCODING"] = "cp1252"
+            server_py = ROOT / "team-memory-mcp" / "server.py"
+            reqs = [
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+                json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
+                json.dumps({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "team_record_decision",
+                        "arguments": {
+                            "title": "Unicode arrow -> \u2192 check \u2705",
+                            "context": "Windows cp1252 stdout test \u20ac",
+                            "decision": "Force UTF-8 stdio reconfigure \u2192 safe",
+                            "alternatives": "Default charmap",
+                            "consequences": "Zero UnicodeEncodeError",
+                        },
+                    },
+                }, ensure_ascii=False),
+                json.dumps({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "team_recall", "arguments": {"query": "Unicode arrow"}},
+                }),
+            ]
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(server_py),
+                    "--git-url", str(bare_repo),
+                    "--branch", "team-memory",
+                    "--cache-dir", str(cache_dir),
+                    "--author", "utf8-tester",
+                ],
+                input=("\n".join(reqs) + "\n").encode("utf-8"),
+                capture_output=True,
+                env=env_no_utf8,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", errors="replace"))
+            out_lines = [ln for ln in proc.stdout.decode("utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(out_lines), 3)
+            recall_resp = json.loads(out_lines[-1])
+            self.assertFalse(recall_resp["result"]["isError"])
+            self.assertIn("\u2192", recall_resp["result"]["content"][0]["text"])
+
+            # 2. mcp_probe.py CLI execution (__main__ uses Path) + team_recall with Unicode output
+            mcp_cfg = base / "mcp.json"
+            mcp_cfg.write_text(json.dumps({
+                "servers": {
+                    "team-memory": {
+                        "command": sys.executable,
+                        "args": [
+                            str(server_py),
+                            "--git-url", str(bare_repo),
+                            "--branch", "team-memory",
+                            "--cache-dir", str(cache_dir),
+                            "--author", "probe-tester",
+                        ],
+                        "env": {},
+                    }
+                }
+            }), encoding="utf-8")
+            probe_py = ROOT / "harnkit" / "resources" / "mcp_probe.py"
+            probe_res = subprocess.run(
+                [sys.executable, str(probe_py), "--config", str(mcp_cfg), "--server", "team-memory", "--call", "team_recall", "--args", "{}"],
+                capture_output=True,
+                env=env_no_utf8,
+                check=False,
+            )
+            self.assertEqual(probe_res.returncode, 0, probe_res.stderr.decode("utf-8", errors="replace"))
+            probe_out = probe_res.stdout.decode("utf-8")
+            self.assertIn("\u2192", probe_out)
+
 
 if __name__ == "__main__":
     unittest.main()

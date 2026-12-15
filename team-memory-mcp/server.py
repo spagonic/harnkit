@@ -782,6 +782,7 @@ class MCPServer:
         raise ValueError(f"Unknown tool: {name}")
 
     def serve_stdio(self) -> int:
+        _ensure_utf8_stdio()
         for raw_line in sys.stdin:
             line = raw_line.strip()
             if not line:
@@ -916,7 +917,15 @@ def build_backend_from_env(args: argparse.Namespace) -> GitMemoryBackend:
     )
 
 
+def _ensure_utf8_stdio() -> None:
+    """Force UTF-8 on stdio streams so Windows cp1252 consoles never crash on Unicode."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(description="AI-KIT Team Memory MCP Server (Git-backed)")
     parser.add_argument("--git-url", help="Git repository URL or local path (overrides TEAM_MEMORY_GIT_URL)")
     parser.add_argument("--branch", help="Git branch (overrides TEAM_MEMORY_BRANCH, default: main)")
