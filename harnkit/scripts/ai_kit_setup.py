@@ -29,7 +29,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.1.4"
+AI_KIT_VERSION = "1.1.5"
 AI_KIT_CONFIG_FILE = ".ai-kit.json"
 AI_KIT_START = "<!-- AI-KIT:START -->"
 AI_KIT_END = "<!-- AI-KIT:END -->"
@@ -985,8 +985,11 @@ def apply_to_project(project: Path, cfg: dict[str, Any], dry_run: bool = False) 
         "scaffolded_docs": scaffolded_docs,
         "backup_script": backup_script,
         "mcp_json_updated": mcp_updated,
+        "mcp_reload_required": bool(mcp_updated and not dry_run),
         "team_mcp_tools": team_tools,
     }
+    if mcp_updated and not dry_run:
+        result["mcp_reload_note"] = "Reload MCP server / restart IDE if team-memory is already running."
     if not dry_run and cfg.get("enable_ltm", True):
         regen = run_ltm(project, "regenerate")
         health = run_ltm(project, "health")

@@ -238,7 +238,21 @@ class GitMemoryBackend:
             kinds = ", ".join(sorted({str(f.get("kind", "secret")) for f in findings}))
             raise GitError(f"Secret/PII detected ({kinds}) in team-memory payload; commit/push blocked.")
 
-        self._run_git("add", *rel_paths)
+        add_res = self._run_git("add", "--", *rel_paths, check=False)
+        if add_res.returncode != 0:
+            err_detail = add_res.stderr.strip() or add_res.stdout.strip()
+            if "ignored by one of your .gitignore" in err_detail:
+                if self.branch not in ("main", "master"):
+                    # Dedicated team-memory branch may inherit .gitignore (e.g. docs/) from main
+                    self._run_git("add", "-f", "--", *rel_paths)
+                else:
+                    raise GitError(
+                        f"git add failed: path(s) ignored by .gitignore on branch '{self.branch}'. "
+                        f"Use a dedicated branch (e.g. --team-branch team-memory), another --team-subdir, "
+                        f"or unignore the path in .gitignore. Details: {err_detail}"
+                    )
+            else:
+                raise GitError(f"git add failed ({add_res.returncode}): {err_detail}")
         status = self._run_git("status", "--porcelain").stdout.strip()
         if not status:
             return "no_changes"
@@ -898,6 +912,28 @@ def run_selftest() -> int:
         sync_payload = json.loads(sync["result"]["content"][0]["text"])
         assert "docs/decisions.md" in sync_payload["synced_files"]
         assert "[REDACTED]" in (proj_dir / "docs" / "lessons.md").read_text(encoding="utf-8")
+
+        # Verify dedicated branch handles .gitignore ignoring subdir (e.g. docs/)
+        (backend.cache_dir / ".gitignore").write_text("docs/\n", encoding="utf-8")
+        backend._run_git("add", ".gitignore")
+        backend._run_git("commit", "-m", "chore: ignore docs on branch")
+        backend._run_git("push", "origin", "team-memory")
+        dec_ignored = server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "team_record_decision",
+                "arguments": {
+                    "title": "Force-add on dedicated team-memory branch",
+                    "context": "Target repo ignores docs/ in .gitignore.",
+                    "decision": "Use git add -f when branch is not main/master.",
+                    "alternatives": "Require manual --team-subdir change.",
+                    "consequences": "Works out-of-the-box with --team-subdir docs.",
+                },
+            },
+        })
+        assert dec_ignored and not dec_ignored["result"]["isError"], dec_ignored
 
         print(json.dumps({
             "selftest": "passed",
