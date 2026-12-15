@@ -29,7 +29,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.1.3"
+AI_KIT_VERSION = "1.1.4"
 AI_KIT_CONFIG_FILE = ".ai-kit.json"
 AI_KIT_START = "<!-- AI-KIT:START -->"
 AI_KIT_END = "<!-- AI-KIT:END -->"

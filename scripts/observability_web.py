@@ -257,11 +257,16 @@ HTML_TEMPLATE = r"""<!doctype html>
     <section id="telemetry-panel" class="tel-panel" aria-label="Harness Telemetry">
       <div class="tel-head">
         <h2 id="tel-title">Harness Telemetry (Real Transcripts)</h2>
-        <select id="tel-days" onchange="loadTelemetry(this.value)" aria-label="Telemetry window">
-          <option value="7">7d</option>
-          <option value="30" selected>30d</option>
-          <option value="90">90d</option>
-        </select>
+        <div class="toolbar-grp">
+          <select id="tel-provider" onchange="renderTelemetry()" aria-label="Harness filter">
+            <option value="">All Harnesses</option>
+          </select>
+          <select id="tel-days" onchange="loadTelemetry(this.value)" aria-label="Telemetry window">
+            <option value="7">7d</option>
+            <option value="30" selected>30d</option>
+            <option value="90">90d</option>
+          </select>
+        </div>
       </div>
       <div class="tel-kpis" id="tel-kpis"></div>
       <div class="tel-charts">
@@ -418,47 +423,73 @@ async function clearAll() {
 populateFilters();
 render();
 function fmtNum(n) { return Number(n || 0).toLocaleString(); }
+let TEL_DATA = null;
 function loadTelemetry(days) {
   fetch(`/api/telemetry?days=${encodeURIComponent(days || 30)}`).then(r => r.json()).then(t => {
     if (!t || !t.totals) return;
-    const tot = t.totals;
-    const hitPct = tot.cache_hit_pct != null ? Number(tot.cache_hit_pct) : (tot.input_tokens > 0 ? Math.round((tot.cache_read_tokens / tot.input_tokens) * 1000) / 10 : 0);
-    const freshIn = tot.fresh_input_tokens != null ? Number(tot.fresh_input_tokens) : Math.max(0, (tot.input_tokens || 0) - (tot.cache_read_tokens || 0));
-    const tokSrc = (tot.token_providers && tot.token_providers.length) ? tot.token_providers.join(', ') : 'none';
-    const noTokMsg = LANG === 'it' ? 'token API non loggati localmente' : 'API tokens not logged locally';
-    document.getElementById('tel-kpis').innerHTML = `
-      <div class="tel-kpi"><span>Sessions</span><b>${fmtNum(tot.sessions)}</b></div>
-      <div class="tel-kpi"><span>Tool Calls</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
-      <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} fresh · src: ${esc(tokSrc)}</div></div>
-      <div class="tel-kpi highlight">
-        <span>Prompt Cache Hit</span>
-        <b>${hitPct}%</b>
-        <div class="cache-bar"><div class="cache-bar-fill" style="width:${Math.min(100, Math.max(0, hitPct))}%"></div></div>
-        <div class="kpi-sub">${fmtNum(tot.cache_read_tokens)} cached / ${fmtNum(tot.input_tokens)} in</div>
-      </div>`;
-    const activeProvs = (t.providers || []).filter(p => p.sessions > 0 || p.tool_calls > 0);
-    const maxCalls = Math.max(1, ...activeProvs.map(p => p.tool_calls || 0));
-    document.getElementById('tel-providers').innerHTML = activeProvs.length
-      ? activeProvs.map(p => {
-          const pct = Math.max(4, Math.round((p.tool_calls / maxCalls) * 100));
-          const tokDetail = p.tokens_reported
-            ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>cached: <b>${fmtNum(p.cache_read_tokens)}</b>${p.cache_hit_pct != null ? ` (${p.cache_hit_pct}%)` : ''}</span>`
-            : `<span>${noTokMsg}</span>`;
-          return `<div class="prov-card">
-            <div class="bar-row" style="margin-bottom:2px"><span><b>${esc(p.provider)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)} calls</span></div>
-            <div class="prov-meta"><span>sessions: <b>${fmtNum(p.sessions)}</b></span>${tokDetail}</div>
-          </div>`;
-        }).join('')
-      : '<div class="meta">No local transcripts in window.</div>';
-    const skills = Object.entries(t.skills || {}).sort((a, b) => b[1] - a[1]);
-    const maxSk = Math.max(1, ...skills.map(s => s[1]));
-    document.getElementById('tel-skills').innerHTML = skills.length
-      ? skills.map(([k, v]) => {
-          const pct = Math.max(4, Math.round((v / maxSk) * 100));
-          return `<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill violet" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(v)}</span></div>`;
-        }).join('')
-      : '<div class="meta">No skill hits in window.</div>';
+    TEL_DATA = t;
+    const sel = document.getElementById('tel-provider');
+    const prev = sel.value;
+    const allLbl = LANG === 'it' ? 'Tutti gli harness' : 'All Harnesses';
+    const provs = (t.providers || []).filter(p => p.sessions > 0 || p.tool_calls > 0 || p.input_tokens > 0);
+    sel.innerHTML = `<option value="">${allLbl}</option>` + provs.map(p => `<option value="${esc(p.provider)}">${esc(p.provider)} (${fmtNum(p.sessions)})</option>`).join('');
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    renderTelemetry();
   }).catch(() => {});
+}
+function renderTelemetry() {
+  const t = TEL_DATA;
+  if (!t || !t.totals) return;
+  const chosen = document.getElementById('tel-provider').value;
+  const provMatch = chosen ? (t.providers || []).find(p => p.provider === chosen) : null;
+  const tot = provMatch ? {
+    sessions: provMatch.sessions,
+    tool_calls: provMatch.tool_calls,
+    errors: provMatch.errors,
+    input_tokens: provMatch.input_tokens,
+    output_tokens: provMatch.output_tokens,
+    cache_read_tokens: provMatch.cache_read_tokens,
+    cache_hit_pct: provMatch.cache_hit_pct != null ? provMatch.cache_hit_pct : 0,
+    fresh_input_tokens: Math.max(0, (provMatch.input_tokens || 0) - (provMatch.cache_read_tokens || 0)),
+    token_providers: provMatch.tokens_reported ? [provMatch.provider] : [],
+  } : t.totals;
+  const hitPct = tot.cache_hit_pct != null ? Number(tot.cache_hit_pct) : (tot.input_tokens > 0 ? Math.round((tot.cache_read_tokens / tot.input_tokens) * 1000) / 10 : 0);
+  const freshIn = tot.fresh_input_tokens != null ? Number(tot.fresh_input_tokens) : Math.max(0, (tot.input_tokens || 0) - (tot.cache_read_tokens || 0));
+  const tokSrc = (tot.token_providers && tot.token_providers.length) ? tot.token_providers.join(', ') : 'none';
+  const noTokMsg = LANG === 'it' ? 'token API non loggati localmente' : 'API tokens not logged locally';
+  document.getElementById('tel-kpis').innerHTML = `
+    <div class="tel-kpi"><span>Sessions</span><b>${fmtNum(tot.sessions)}</b></div>
+    <div class="tel-kpi"><span>Tool Calls</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
+    <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} fresh · src: ${esc(tokSrc)}</div></div>
+    <div class="tel-kpi highlight">
+      <span>Prompt Cache Hit</span>
+      <b>${hitPct}%</b>
+      <div class="cache-bar"><div class="cache-bar-fill" style="width:${Math.min(100, Math.max(0, hitPct))}%"></div></div>
+      <div class="kpi-sub">${fmtNum(tot.cache_read_tokens)} cached / ${fmtNum(tot.input_tokens)} in</div>
+    </div>`;
+  const activeProvs = (provMatch ? [provMatch] : (t.providers || []).filter(p => p.sessions > 0 || p.tool_calls > 0));
+  const maxCalls = Math.max(1, ...activeProvs.map(p => p.tool_calls || 0));
+  document.getElementById('tel-providers').innerHTML = activeProvs.length
+    ? activeProvs.map(p => {
+        const pct = Math.max(4, Math.round((p.tool_calls / maxCalls) * 100));
+        const tokDetail = p.tokens_reported
+          ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>cached: <b>${fmtNum(p.cache_read_tokens)}</b>${p.cache_hit_pct != null ? ` (${p.cache_hit_pct}%)` : ''}</span>`
+          : `<span>${noTokMsg}</span>`;
+        return `<div class="prov-card">
+          <div class="bar-row" style="margin-bottom:2px"><span><b>${esc(p.provider)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)} calls</span></div>
+          <div class="prov-meta"><span>sessions: <b>${fmtNum(p.sessions)}</b></span>${tokDetail}</div>
+        </div>`;
+      }).join('')
+    : '<div class="meta">No local transcripts in window.</div>';
+  const skillSrc = provMatch ? (provMatch.skills || {}) : (t.skills || {});
+  const skills = Object.entries(skillSrc).sort((a, b) => b[1] - a[1]);
+  const maxSk = Math.max(1, ...skills.map(s => s[1]));
+  document.getElementById('tel-skills').innerHTML = skills.length
+    ? skills.map(([k, v]) => {
+        const pct = Math.max(4, Math.round((v / maxSk) * 100));
+        return `<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill violet" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(v)}</span></div>`;
+      }).join('')
+    : '<div class="meta">No skill hits in window.</div>';
 }
 loadTelemetry(30);
 </script>
