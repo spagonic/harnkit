@@ -158,6 +158,16 @@ def _scan_copilot(home: Path, cutoff_ts: float) -> dict[str, Any]:
                 data = rec.get("data") if isinstance(rec.get("data"), dict) else {}
                 for sk in _detect_skill_hits(json.dumps(data, ensure_ascii=False)):
                     stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
+            elif rec.get("type") == "session.usage_record":
+                data = rec.get("data") if isinstance(rec.get("data"), dict) else {}
+                usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                if usage:
+                    in_t = _safe_int(usage.get("inputTokens"))
+                    cr_t = _safe_int(usage.get("cacheReadTokens"))
+                    stats["input_tokens"] += (in_t + cr_t) if cr_t > in_t else in_t
+                    stats["output_tokens"] += _safe_int(usage.get("outputTokens"))
+                    stats["cache_read_tokens"] += cr_t
+                    stats["cache_creation_tokens"] += _safe_int(usage.get("cacheWriteTokens"))
     return stats
 
 
@@ -182,6 +192,11 @@ def _scan_antigravity(home: Path, cutoff_ts: float) -> dict[str, Any]:
             for rec in _iter_jsonl(tf, cutoff_ts):
                 if rec.get("type") != "PLANNER_RESPONSE":
                     continue
+                fresh_in = _safe_int(rec.get("input_tokens"))
+                cached_in = _safe_int(rec.get("cache_read_tokens"))
+                stats["input_tokens"] += fresh_in + cached_in
+                stats["output_tokens"] += _safe_int(rec.get("output_tokens"))
+                stats["cache_read_tokens"] += cached_in
                 tcs = rec.get("tool_calls")
                 if isinstance(tcs, list):
                     stats["tool_calls"] += len(tcs)
@@ -189,6 +204,79 @@ def _scan_antigravity(home: Path, cutoff_ts: float) -> dict[str, Any]:
                         if isinstance(tc, dict):
                             for sk in _detect_skill_hits(json.dumps(tc.get("args") or {}, ensure_ascii=False)):
                                 stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
+    return stats
+
+
+def _scan_axet(home: Path, cutoff_ts: float) -> dict[str, Any]:
+    stats = {"provider": "axet", "sessions": 0, "tool_calls": 0, "errors": 0,
+             "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
+             "skills": {}}
+    candidates = [
+        home / "AppData" / "Roaming" / "Code" / "User" / "globalStorage" / "ntt-data.axet-plugin" / "tasks",
+        home / "AppData" / "Roaming" / "Code - Insiders" / "User" / "globalStorage" / "ntt-data.axet-plugin" / "tasks",
+        home / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "ntt-data.axet-plugin" / "tasks",
+        home / ".config" / "Code" / "User" / "globalStorage" / "ntt-data.axet-plugin" / "tasks",
+    ]
+    tasks_dirs = [d for d in candidates if d.is_dir()]
+    if not tasks_dirs:
+        return stats
+    seen_tasks: set[Path] = set()
+    for tasks_root in tasks_dirs:
+        for task_dir in tasks_root.iterdir():
+            if not task_dir.is_dir():
+                continue
+            ui_file = task_dir / "ui_messages.json"
+            if not ui_file.is_file() or ui_file in seen_tasks:
+                continue
+            seen_tasks.add(ui_file)
+            try:
+                if ui_file.stat().st_mtime < cutoff_ts:
+                    continue
+                msgs = json.loads(ui_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(msgs, list):
+                continue
+            stats["sessions"] += 1
+            for rec in msgs:
+                if not isinstance(rec, dict):
+                    continue
+                say = rec.get("say")
+                ask = rec.get("ask")
+                if say == "api_req_started" and isinstance(rec.get("text"), str):
+                    try:
+                        info = json.loads(rec["text"])
+                    except Exception:
+                        info = None
+                    if isinstance(info, dict):
+                        in_t = _safe_int(info.get("tokensIn"))
+                        cr_t = _safe_int(info.get("cacheReads"))
+                        cw_t = _safe_int(info.get("cacheWrites"))
+                        stats["input_tokens"] += (in_t + cr_t) if cr_t > in_t else in_t
+                        stats["output_tokens"] += _safe_int(info.get("tokensOut"))
+                        stats["cache_read_tokens"] += cr_t
+                        stats["cache_creation_tokens"] += cw_t
+                elif say in ("tool", "command", "use_mcp_server") or ask in ("tool", "command", "use_mcp_server"):
+                    stats["tool_calls"] += 1
+                    txt = rec.get("text") or ""
+                    for sk in _detect_skill_hits(txt):
+                        stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
+            hist_file = task_dir / "api_conversation_history.json"
+            if hist_file.is_file():
+                try:
+                    hist = json.loads(hist_file.read_text(encoding="utf-8"))
+                except Exception:
+                    hist = []
+                if isinstance(hist, list):
+                    for turn in hist:
+                        content = turn.get("content") if isinstance(turn, dict) else None
+                        if isinstance(content, list):
+                            for blk in content:
+                                if isinstance(blk, dict) and blk.get("type") == "tool_use":
+                                    stats["tool_calls"] += 1
+                                    blob = f"{blk.get('name', '')} {json.dumps(blk.get('input') or {}, ensure_ascii=False)}"
+                                    for sk in _detect_skill_hits(blob):
+                                        stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
     return stats
 
 
@@ -202,15 +290,33 @@ def collect_telemetry(home_dir: Path | None = None, days: int = DEFAULT_DAYS) ->
         _scan_kiro(home, cutoff_ts),
         _scan_copilot(home, cutoff_ts),
         _scan_antigravity(home, cutoff_ts),
+        _scan_axet(home, cutoff_ts),
     ]
+    for p in providers:
+        in_tok = p["input_tokens"]
+        c_tok = p["cache_read_tokens"]
+        p["tokens_reported"] = bool(
+            p["provider"] in ("claude", "codex", "copilot", "antigravity", "axet")
+            or in_tok > 0
+            or p["output_tokens"] > 0
+        )
+        p["cache_hit_pct"] = round((c_tok / in_tok) * 100, 1) if in_tok > 0 else None
+
+    total_in = sum(p["input_tokens"] for p in providers)
+    total_cache = sum(p["cache_read_tokens"] for p in providers)
+    cache_hit_pct = round((total_cache / total_in) * 100, 1) if total_in > 0 else 0.0
+    token_providers = [p["provider"] for p in providers if p["input_tokens"] > 0 or p["output_tokens"] > 0]
     totals = {
         "sessions": sum(p["sessions"] for p in providers),
         "tool_calls": sum(p["tool_calls"] for p in providers),
         "errors": sum(p["errors"] for p in providers),
-        "input_tokens": sum(p["input_tokens"] for p in providers),
+        "input_tokens": total_in,
+        "fresh_input_tokens": max(0, total_in - total_cache),
         "output_tokens": sum(p["output_tokens"] for p in providers),
-        "cache_read_tokens": sum(p["cache_read_tokens"] for p in providers),
+        "cache_read_tokens": total_cache,
+        "cache_hit_pct": cache_hit_pct,
         "cache_creation_tokens": sum(p["cache_creation_tokens"] for p in providers),
+        "token_providers": token_providers,
     }
     skill_totals: dict[str, int] = {}
     for p in providers:
@@ -243,13 +349,18 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"[TELEMETRY] window={data['window_days']}d | sessions={t['sessions']} "
         f"tool_calls={t['tool_calls']} errors={t['errors']} | "
-        f"in={t['input_tokens']} out={t['output_tokens']} cache_read={t['cache_read_tokens']}"
+        f"in={t['input_tokens']} out={t['output_tokens']} cache_read={t['cache_read_tokens']} ({t['cache_hit_pct']}% hit)"
     )
     for p in data["providers"]:
         if p["sessions"] > 0 or p["tool_calls"] > 0:
+            if p.get("tokens_reported"):
+                hit_s = f" ({p['cache_hit_pct']}% hit)" if p.get("cache_hit_pct") is not None else ""
+                tok_s = f"in={p['input_tokens']} out={p['output_tokens']} cache_read={p['cache_read_tokens']}{hit_s}"
+            else:
+                tok_s = "tokens=not_logged_locally"
             print(
                 f"  - {p['provider']:<12} sessions={p['sessions']} calls={p['tool_calls']} "
-                f"in={p['input_tokens']} out={p['output_tokens']} skills={p['skills']}"
+                f"{tok_s} skills={p['skills']}"
             )
     if data["skills"]:
         print(f"  [SKILLS] {data['skills']}")

@@ -948,18 +948,47 @@ class AIKitEnterpriseTests(unittest.TestCase):
             (ag_dir / "transcript_full.jsonl").write_text(
                 json.dumps({
                     "type": "PLANNER_RESPONSE",
-                    "tool_calls": [{"name": "read_file", "args": {"Path": "C:/Users/x/.agents/skills/ai-kit/SKILL.md"}}],
+                    "input_tokens": 500,
+                    "cache_read_tokens": 1500,
+                    "output_tokens": 200,
+                    "tool_calls": [{"name": "read_file", "args": {"Path": "C:/Users/x/.agents/skills/harnkit/SKILL.md"}}],
                 }) + "\n",
                 encoding="utf-8",
             )
+            cp_dir = fake_home / ".copilot" / "session-state" / "s1"
+            cp_dir.mkdir(parents=True)
+            (cp_dir / "events.jsonl").write_text(
+                json.dumps({
+                    "type": "session.usage_record",
+                    "data": {"usage": {"inputTokens": 300, "outputTokens": 50, "cacheReadTokens": 100}},
+                }) + "\n",
+                encoding="utf-8",
+            )
+            ax_dir = fake_home / "AppData" / "Roaming" / "Code" / "User" / "globalStorage" / "ntt-data.axet-plugin" / "tasks" / "t1"
+            ax_dir.mkdir(parents=True)
+            (ax_dir / "ui_messages.json").write_text(
+                json.dumps([
+                    {"say": "api_req_started", "text": json.dumps({"tokensIn": 400, "tokensOut": 120, "cacheReads": 200, "cacheWrites": 0})},
+                ]),
+                encoding="utf-8",
+            )
+            (ax_dir / "api_conversation_history.json").write_text(
+                json.dumps([
+                    {"role": "assistant", "content": [{"type": "tool_use", "name": "execute_command", "input": {"command": "harnkit version"}}]},
+                ]),
+                encoding="utf-8",
+            )
             tel = transcript_telemetry.collect_telemetry(home_dir=fake_home, days=30)
-            self.assertEqual(tel["totals"]["sessions"], 2)
-            self.assertEqual(tel["totals"]["tool_calls"], 2)
-            self.assertEqual(tel["totals"]["input_tokens"], 1200)
-            self.assertEqual(tel["totals"]["output_tokens"], 300)
-            self.assertEqual(tel["totals"]["cache_read_tokens"], 800)
+            self.assertEqual(tel["totals"]["sessions"], 4)
+            self.assertEqual(tel["totals"]["tool_calls"], 3)
+            # claude(1200) + antigravity(500+1500=2000) + copilot(300) + axet(400) = 3900
+            self.assertEqual(tel["totals"]["input_tokens"], 3900)
+            # claude(300) + antigravity(200) + copilot(50) + axet(120) = 670
+            self.assertEqual(tel["totals"]["output_tokens"], 670)
+            # claude(800) + antigravity(1500) + copilot(100) + axet(200) = 2600
+            self.assertEqual(tel["totals"]["cache_read_tokens"], 2600)
             self.assertEqual(tel["skills"].get("caveman"), 1)
-            self.assertEqual(tel["skills"].get("ai-kit"), 1)
+            self.assertEqual(tel["skills"].get("harnkit"), 2)
 
             import observability_web  # noqa: WPS433
             self.assertIn('id="telemetry-panel"', observability_web.HTML_TEMPLATE)

@@ -180,12 +180,19 @@ HTML_TEMPLATE = r"""<!doctype html>
   .tel-head h2 { margin:0; font-size:14px; color:var(--accent); letter-spacing:.03em; }
   .tel-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-bottom:12px; }
   .tel-kpi { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .tel-kpi.highlight { border-color:#10b981; background:linear-gradient(180deg, rgba(16,185,129,.12), #0b1220 75%); }
   .tel-kpi span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
   .tel-kpi b { display:block; font-size:18px; margin-top:4px; color:var(--text); }
+  .tel-kpi .kpi-sub { font-size:11px; color:var(--muted); margin-top:4px; }
+  .cache-bar { height:6px; background:#1e293b; border-radius:999px; overflow:hidden; margin-top:6px; }
+  .cache-bar-fill { height:100%; background:linear-gradient(90deg,#10b981,#34d399); border-radius:999px; }
   .tel-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
   .tel-chart { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
   .tel-chart h3 { margin:0 0 8px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
   .bar-row { display:grid; grid-template-columns:110px 1fr 70px; align-items:center; gap:8px; font-size:12px; margin-bottom:6px; }
+  .prov-card { border-top:1px solid var(--border); padding:8px 0; font-size:12px; }
+  .prov-card:first-child { border-top:none; padding-top:0; }
+  .prov-meta { color:var(--muted); font-size:11px; margin-top:3px; display:flex; flex-wrap:wrap; gap:10px; }
   .bar-track { height:8px; background:#1e293b; border-radius:999px; overflow:hidden; }
   .bar-fill { height:100%; border-radius:999px; background:linear-gradient(90deg,#38bdf8,#10b981); transition:width .3s ease; }
   .bar-fill.violet { background:linear-gradient(90deg,#8b5cf6,#38bdf8); }
@@ -415,17 +422,32 @@ function loadTelemetry(days) {
   fetch(`/api/telemetry?days=${encodeURIComponent(days || 30)}`).then(r => r.json()).then(t => {
     if (!t || !t.totals) return;
     const tot = t.totals;
+    const hitPct = tot.cache_hit_pct != null ? Number(tot.cache_hit_pct) : (tot.input_tokens > 0 ? Math.round((tot.cache_read_tokens / tot.input_tokens) * 1000) / 10 : 0);
+    const freshIn = tot.fresh_input_tokens != null ? Number(tot.fresh_input_tokens) : Math.max(0, (tot.input_tokens || 0) - (tot.cache_read_tokens || 0));
+    const tokSrc = (tot.token_providers && tot.token_providers.length) ? tot.token_providers.join(', ') : 'none';
+    const noTokMsg = LANG === 'it' ? 'token API non loggati localmente' : 'API tokens not logged locally';
     document.getElementById('tel-kpis').innerHTML = `
       <div class="tel-kpi"><span>Sessions</span><b>${fmtNum(tot.sessions)}</b></div>
       <div class="tel-kpi"><span>Tool Calls</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
-      <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b></div>
-      <div class="tel-kpi"><span>Cache Read Tokens</span><b>${fmtNum(tot.cache_read_tokens)}</b></div>`;
+      <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} fresh · src: ${esc(tokSrc)}</div></div>
+      <div class="tel-kpi highlight">
+        <span>Prompt Cache Hit</span>
+        <b>${hitPct}%</b>
+        <div class="cache-bar"><div class="cache-bar-fill" style="width:${Math.min(100, Math.max(0, hitPct))}%"></div></div>
+        <div class="kpi-sub">${fmtNum(tot.cache_read_tokens)} cached / ${fmtNum(tot.input_tokens)} in</div>
+      </div>`;
     const activeProvs = (t.providers || []).filter(p => p.sessions > 0 || p.tool_calls > 0);
     const maxCalls = Math.max(1, ...activeProvs.map(p => p.tool_calls || 0));
     document.getElementById('tel-providers').innerHTML = activeProvs.length
       ? activeProvs.map(p => {
           const pct = Math.max(4, Math.round((p.tool_calls / maxCalls) * 100));
-          return `<div class="bar-row"><span>${esc(p.provider)}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)}</span></div>`;
+          const tokDetail = p.tokens_reported
+            ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>cached: <b>${fmtNum(p.cache_read_tokens)}</b>${p.cache_hit_pct != null ? ` (${p.cache_hit_pct}%)` : ''}</span>`
+            : `<span>${noTokMsg}</span>`;
+          return `<div class="prov-card">
+            <div class="bar-row" style="margin-bottom:2px"><span><b>${esc(p.provider)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)} calls</span></div>
+            <div class="prov-meta"><span>sessions: <b>${fmtNum(p.sessions)}</b></span>${tokDetail}</div>
+          </div>`;
         }).join('')
       : '<div class="meta">No local transcripts in window.</div>';
     const skills = Object.entries(t.skills || {}).sort((a, b) => b[1] - a[1]);

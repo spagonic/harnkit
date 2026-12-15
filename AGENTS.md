@@ -63,8 +63,8 @@ When the user says `"SESSION END"` or `"FINE SESSIONE"`, run directly:
 
 ## Token Efficiency & Caveman Mode (ALWAYS ACTIVE — level `full`)
 
-EVERY response (including `SESSION START` / `INIZIO SESSIONE` / `SESSION END` / `FINE SESSIONE`) MUST start with `🦴` and be ultra-concise in caveman **full**:
-- **Mandatory prefix (`🦴`)**: start EVERY response with `🦴` to confirm Caveman active.
+EVERY user-facing reply (including `SESSION START` / `INIZIO SESSIONE` / `SESSION END` / `FINE SESSIONE`) MUST start with `🦴` and be ultra-concise in caveman **full**:
+- **Mandatory prefix (`🦴`)**: start EVERY user-facing reply with `🦴` to confirm Caveman active (do NOT prepend `🦴` or prose to tool-only turns / XML tool calls).
 - **Style `full`**: drop unnecessary articles, filler, pleasantries, hedging. Fragments OK, short synonyms. NO prose.
 - **Keep exact**: technical terms, paths, symbols, errors, code blocks. Normal format for code, commits, and PRs.
 - **Auto-Clarity**: use full clear text only for security warnings, irreversible actions, or ambiguous sequences, then resume caveman.

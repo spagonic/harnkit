@@ -29,7 +29,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.1.2"
+AI_KIT_VERSION = "1.1.3"
 AI_KIT_CONFIG_FILE = ".ai-kit.json"
 AI_KIT_START = "<!-- AI-KIT:START -->"
 AI_KIT_END = "<!-- AI-KIT:END -->"
@@ -653,8 +653,8 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append("")
             parts.append(f"## Token Efficiency & Caveman Mode (ALWAYS ACTIVE — level `{level}`)")
             parts.append("")
-            parts.append(f"EVERY response (including `SESSION START` / `SESSION END`) MUST start with `🦴` and be ultra-concise in caveman **{level}**:")
-            parts.append("- **Mandatory prefix (`🦴`)**: start EVERY reply with `🦴` to confirm Caveman active.")
+            parts.append(f"EVERY user-facing reply (including `SESSION START` / `SESSION END`) MUST start with `🦴` and be ultra-concise in caveman **{level}**:")
+            parts.append("- **Mandatory prefix (`🦴`)**: start EVERY user-facing reply with `🦴` to confirm Caveman active (do NOT prepend `🦴` or prose to tool-only turns / XML tool calls).")
             parts.append(f"- **Style `{level}`**: {level_rules_en.get(level, level_rules_en['full'])}")
             parts.append("- **Keep exact**: technical terms, paths, symbols, errors, code blocks. Normal format for code/commits/PRs.")
             parts.append("- **Deactivate**: only on explicit request (`\"stop caveman\"` / `\"normal mode\"`).")
@@ -733,8 +733,8 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("")
         parts.append(f"## Efficienza Token & Caveman Mode (SEMPRE ATTIVO — livello `{level}`)")
         parts.append("")
-        parts.append(f"OGNI risposta (incluso `INIZIO SESSIONE` / `FINE SESSIONE`) DEVE iniziare con `🦴` ed essere all'osso in caveman **{level}**:")
-        parts.append("- **Indicatore obbligatorio (`🦴`)**: inizia OGNI risposta con `🦴` (es. `🦴 ...`) per confermare Caveman attivo.")
+        parts.append(f"OGNI risposta all'utente (incluso `INIZIO SESSIONE` / `FINE SESSIONE`) DEVE iniziare con `🦴` ed essere all'osso in caveman **{level}**:")
+        parts.append("- **Indicatore obbligatorio (`🦴`)**: inizia OGNI risposta all'utente con `🦴` (es. `🦴 ...`) per confermare Caveman attivo (NON mettere `🦴` o testo nei turni intermedi di sola chiamata tool / XML).")
         parts.append(f"- **Stile `{level}`**: {level_rule}")
         parts.append("- **Mantieni esatti**: termini tecnici, path, simboli, errori, blocchi di codice. Codice/commit/PR in formato normale.")
         parts.append("- **Esempio NO**: `\"Sessione avviata. Ho letto i file in docs/ e non risultano thread aperti. Dimmi su cosa lavorare.\"`")
