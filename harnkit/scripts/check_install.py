@@ -435,7 +435,7 @@ def _fmt_bytes(n: int) -> str:
 
 def check_storage_telemetry(project: Path | None) -> dict[str, Any]:
     global_bk = Path.home() / ".ai-kit-backups"
-    local_bk_dirs = [d for d in ((project / ".harnkit" / "backup"), (project / ".ai-kit-backup")) if project and d.is_dir()]
+    local_bk_dirs = [d for d in ((project / ".harnkit" / "backup"), (project / ".ai-kit-backup")) if d.is_dir()] if project else []
     bk_bytes = _dir_bytes(global_bk) + sum(_dir_bytes(d) for d in local_bk_dirs)
     bk_snapshots = 0
     if global_bk.is_dir():

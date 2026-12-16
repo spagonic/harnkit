@@ -474,9 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(hooks_py), *h_args], cwd=proj, lang=lang)
 
     if cmd == "observability":
-        obs_web = proj / "scripts" / "observability_web.py"
-        if not obs_web.is_file():
-            obs_web = RESOURCES_DIR / "observability_web.py"
+        obs_web = next((p for p in (proj / ".harnkit" / "scripts" / "observability_web.py", proj / "scripts" / "observability_web.py", RESOURCES_DIR / "observability_web.py") if p.is_file()), RESOURCES_DIR / "observability_web.py")
         ow_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
         return _run([sys.executable, str(obs_web), *ow_args], cwd=proj, lang=lang)
 

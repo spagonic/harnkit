@@ -7,8 +7,17 @@ Reads/writes JSONL ledgers under ltm/store/ and runtime artifacts under ltm/runt
 import argparse, datetime, fnmatch, hashlib, json, os, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
+def _detect_root() -> Path:
+    here = Path(__file__).resolve()
+    if here.parent.name == "bin" and here.parent.parent.name == "ltm" and here.parent.parent.parent.name == ".harnkit":
+        return Path(".harnkit/ltm")
+    if Path(".harnkit/ltm").is_dir() and not Path("ltm").is_dir():
+        return Path(".harnkit/ltm")
+    return Path("ltm")
+
+
 VERSION = "1.0.1"
-ROOT = Path("ltm")
+ROOT = _detect_root()
 STORE = ROOT / "store"
 RUNTIME = ROOT / "runtime"
 REPORTS = ROOT / "reports"
@@ -982,7 +991,7 @@ def cmd_teardown(args):
         if os.path.isabs(p) or ".." in p:
             _err(f"unsafe path in manifest: {p} — aborting")
             sys.exit(1)
-        if not (p.startswith("ltm/") or p in ("AGENTS.md", "docs/ltm-operations.md")):
+        if not (p.startswith("ltm/") or p.startswith(".harnkit/ltm/") or p in ("AGENTS.md", "docs/ltm-operations.md", ".harnkit/docs/ltm-operations.md")):
             _err(f"path outside allowlist: {p} — aborting")
             sys.exit(1)
     plan = {"files": all_paths, "managed_patches": manifest.get("managed_patches", [])}

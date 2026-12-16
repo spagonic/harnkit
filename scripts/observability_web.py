@@ -575,8 +575,13 @@ def make_handler(target: Path, lang: str = "en", retention_days: int = 7):
                 days = max(1, int((qs.get("days") or ["30"])[0] or "30"))
                 try:
                     here = Path(__file__).resolve().parent
-                    if str(here) not in sys.path:
-                        sys.path.insert(0, str(here))
+                    for cand in (
+                        here,
+                        Path.home() / ".agents" / "skills" / "harnkit" / "resources",
+                        Path.home() / ".agents" / "skills" / "ai-kit" / "resources",
+                    ):
+                        if cand.is_dir() and str(cand) not in sys.path:
+                            sys.path.insert(0, str(cand))
                     import transcript_telemetry  # noqa: WPS433
 
                     self._send_json(200, transcript_telemetry.collect_telemetry(days=days))
