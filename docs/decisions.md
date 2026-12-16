@@ -12,6 +12,7 @@ Registro condiviso delle decisioni architetturali e tecniche.
 | ADR-0002 | 2026-12-15 | Carlo S. | Accepted | Supporto MCP 2.0 (2026-07-28) Livello 1 stateless su stdio retrocompatibile |
 | ADR-0003 | 2026-12-15 | Carlo S. | Accepted | Telemetria reale read-only da transcript locali senza ritenzione prompt |
 | ADR-0004 | 2026-12-15 | Carlo S. | Accepted | Doc-Merge nativo, check link rotti, conflict check live e LTM Promote |
+| ADR-0005 | 2026-12-16 | Carlo S. | Accepted | Isolamento workspace HARNKIT in `.harnkit/` con migrazione content-aware |
 
 ---
 
@@ -61,3 +62,11 @@ Registro condiviso delle decisioni architetturali e tecniche.
 - **Contesto**: Più utenti/progetti su `docs/` e `team-memory` possono generare sezioni ridondanti, conflitti o link `.md` rotti.
 - **Decisione**: Implementare `scripts/doc_merge.py` (`IDENTICAL`, `REDUNDANT`, `CONFLICT`, `GIT_CONFLICT`, `BROKEN_LINK`), conflict check live in `ltm.py checkpoint` e `team-memory-mcp/server.py`, e `promote` da LTM a `docs/` con `secret_guard`.
 - **Conseguenze**: Zero sovrascritture silenziose dei conflitti, attribuzione account Git tracciata e filtro `#authorFilter` in `team_web.py`.
+
+### ADR-0005: Isolamento workspace HARNKIT in `.harnkit/` con migrazione content-aware
+- **Data**: 2026-12-16
+- **Autore**: Carlo S.
+- **Stato**: Accepted
+- **Contesto**: Il setup precedente spargeva `ltm/`, `scripts/`, `.ai-kit.json`, `.ai-kit-backup/` e `tmp/` nella root del progetto, creando rischio di collisione con directory esistenti del progetto (`scripts/`, `tmp/`).
+- **Decisione**: Concentrare tutti gli artefatti gestiti da HARNKIT in `.harnkit/` (`config.json`, `policy.json`, `docs/ltm-operations.md`, `ltm/`, `scripts/`, `backup/`, `tmp/`), lasciando in root solo i file richiesti dagli harness (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.mcp.json`, `.vscode/mcp.json`, `.gitignore`) e `docs/` di progetto. La migrazione verifica la firma/contenuto prima di spostare ed emette `manual_actions` per file custom o ambigui.
+- **Conseguenze**: Zero collisioni sui progetti esistenti, retrocompatibilità con fallback in `check_install.py`/`self_update.py`/`ai_kit.py`/`ltm.py`, e preservazione integrale della `docs/` di progetto.

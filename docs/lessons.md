@@ -79,3 +79,24 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Sintomo**: Cliccando su `docs/demo/index.html` da GitHub.com si apriva il codice HTML grezzo.
 - **Causa radice**: GitHub Blob UI non esegue/renderizza file `.html` statici senza GitHub Pages.
 - **Soluzione / Workaround**: Abilitare GitHub Pages su `main` (`/docs`) e puntare i link della demo live a `https://spagonic.github.io/harnkit/demo/`.
+
+### [2026-12-16] Migrazione `.harnkit/` non deve spostare `docs/` di progetto né script custom
+- **Autore**: Carlo S.
+- **Area**: `harnkit/scripts/ai_kit_setup.py` / `check_install.py`
+- **Sintomo**: Spostare `docs/` (inclusi `README.md`, `architecture.md`, `specs/`) in `.harnkit/docs/` rompe la documentazione di progetto; spostare per solo nome file rischia di toccare script custom in `scripts/`.
+- **Causa radice**: Mancato controllo di ownership/contenuto prima dello spostamento.
+- **Soluzione / Workaround**: Verificare firma HARNKIT (`_is_harnkit_ltm_dir`, `_is_harnkit_script`, `_is_harnkit_ltm_ops`), lasciare intatta `docs/` di progetto, ed emettere `manual_actions` per qualsiasi file ambiguo/custom.
+
+### [2026-12-16] `/api/telemetry` in `observability_web.py` falliva fuori da `resources/` e `check_install` senza `--project`
+- **Autore**: Carlo S.
+- **Area**: `harnkit/resources/observability_web.py` / `ai_kit.py` / `check_install.py`
+- **Sintomo**: (1) `harnkit observability` non caricava il pannello telemetria in alcuni progetti; (2) `check_install.py` senza `--project` andava in `TypeError: unsupported operand type(s) for /: 'NoneType' and 'str'`.
+- **Causa radice**: `observability_web.py` cercava `transcript_telemetry.py` solo nella propria directory (`scripts/` del progetto non lo contiene); `check_storage_telemetry` valutava `project / ".harnkit"` prima del guard `if project`.
+- **Soluzione / Workaround**: Fallback su `~/.agents/skills/harnkit/resources` in `observability_web.py`, lookup `.harnkit/scripts/observability_web.py` in `ai_kit.py`, e guard `if project else []` in `check_install.py`.
+
+### [2026-12-16] Release coerente con singolo artefatto `Latest` su GitHub
+- **Autore**: Carlo S.
+- **Area**: `scripts/release.py` / `AGENTS.md`
+- **Sintomo**: Push multipli incrementavano la versione senza aggiornare la GitHub Release o lasciavano release vecchie.
+- **Causa radice**: Passi di bump, verify, push e `gh release` eseguiti manualmente.
+- **Soluzione / Workaround**: `scripts/release.py` esegue in sequenza bump → `build_dist.py --sync-global` → `verify_ai_kit.py` → `test_report.py` → `git commit/push` → `gh release create` → eliminazione di tutte le release/tag precedenti.

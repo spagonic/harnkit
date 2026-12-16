@@ -29,7 +29,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.2.3"
+AI_KIT_VERSION = "1.2.4"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
@@ -788,6 +788,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification.")
         parts.append("- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform NDJSON logs (`~/.ai-kit-logs/ai-kit.jsonl`, Datadog/Vector-ready); inspect/purge via `harnkit observability`.")
         parts.append("- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py`, no `shell=True`, `127.0.0.1` binding for local Web UIs, atomic writes).")
+        parts.append("- **Update check on first chat turn / session start**: on the first turn of any chat (and on `SESSION START`), run `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` (global vs online) or `workspace.status` starts with `outdated` (local workspace vs global), report current vs available versions and ask the user if they want to run `harnkit update`.")
         parts.append("- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
         parts.append("")
         parts.append("")
@@ -822,13 +823,14 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append("### Session End Workflow (\"SESSION END\" / \"FINE SESSIONE\")")
             parts.append("When the user says `\"SESSION END\"` or `\"FINE SESSIONE\"`, run directly:")
             parts.append("1. Read relevant `docs/` files (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).")
-            parts.append("2. Present a single pre-classified `[LOCAL]` vs `[SHARED]` summary of session learnings for one-shot user confirmation, update `docs/` using existing templates, and run `harnkit doc-merge` if sections overlap.")
-            step_idx = 3
+            step_idx = 2
+            if cfg.get("enable_ltm", True):
+                parts.append(f"{step_idx}. Auto-save `[LOCAL]` session checkpoint (`ltm.py checkpoint`) and regenerate runtime (`ltm.py regenerate`).")
+                step_idx += 1
+            parts.append(f"{step_idx}. Present a single `[SHARED]` summary of learnings/ADRs for one-shot confirmation (including whether to `git commit/push` `docs/` after editing); on confirmation, update `docs/` using existing templates and run `harnkit doc-merge` if sections overlap.")
+            step_idx += 1
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"{step_idx}. Publish live to Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
-                step_idx += 1
-            if cfg.get("enable_ltm", True):
-                parts.append(f"{step_idx}. Save local checkpoint (`ltm.py checkpoint`) and regenerate runtime (`ltm.py regenerate`).")
                 step_idx += 1
             parts.append(f"{step_idx}. Review `.harnkit/tmp/` scripts: promote useful ones to project `scripts/` with docs, otherwise remove them.")
             step_idx += 1
@@ -861,6 +863,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
     parts.append("- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite).")
     parts.append("- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON uniformi (`~/.ai-kit-logs/ai-kit.jsonl`, compatibili Datadog/Vector); ispezione/ricerca/purge via `harnkit observability`.")
     parts.append("- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py`, nessuna chiamata `shell=True`, binding solo `127.0.0.1` per Web UI locali, scritture atomiche).")
+    parts.append("- **Check versione al 1° turno / inizio sessione**: al primo turno di qualsiasi chat (e su `INIZIO SESSIONE`), esegui `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` (globale vs online) o `workspace.status` inizia con `outdated` (workspace locale vs globale), indica le versioni e chiedi all'utente se vuole eseguire `harnkit update`.")
     parts.append("- **Comando unico `/harnkit <comando>`** *(alias `/ai-kit` attivo)*: se l'utente scrive `/harnkit <comando>` o `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/harnkit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
     parts.append("")
     parts.append("")
@@ -901,13 +904,14 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("### Workflow di fine sessione (\"SESSION END\" / \"FINE SESSIONE\")")
         parts.append("Quando l'utente dice `\"SESSION END\"` o `\"FINE SESSIONE\"`, esegui direttamente:")
         parts.append("1. Leggi i file pertinenti in `docs/` (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).")
-        parts.append("2. Mostra un riepilogo unico pre-classificato `[LOCAL]` vs `[SHARED]` per conferma in blocco, aggiorna `docs/` rispettando i template esistenti ed esegui `harnkit doc-merge` se ci sono sezioni sovrapposte.")
-        step_idx = 3
+        step_idx = 2
+        if cfg.get("enable_ltm", True):
+            parts.append(f"{step_idx}. Salva subito `[LOCAL]` in LTM (`ltm.py checkpoint` + `ltm.py regenerate`).")
+            step_idx += 1
+        parts.append(f"{step_idx}. Mostra un riepilogo unico `[SHARED]` (ADR/lessons) chiedendo conferma in blocco (incluso se fare `git commit/push` di `docs/`); dopo conferma aggiorna `docs/` rispettando i template esistenti ed esegui `harnkit doc-merge` se ci sono sezioni sovrapposte.")
+        step_idx += 1
         if cfg.get("enable_team_mcp", False):
             parts.append(f"{step_idx}. Pubblica live su Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
-            step_idx += 1
-        if cfg.get("enable_ltm", True):
-            parts.append(f"{step_idx}. Salva checkpoint locale (`ltm.py checkpoint`) e rigenera runtime (`ltm.py regenerate`).")
             step_idx += 1
         parts.append(f"{step_idx}. Valuta gli script in `.harnkit/tmp/`: se utili al progetto, promuovili a script strutturali in `scripts/` con documentazione ed esempi d'uso in `docs/` (altrimenti rimuovili).")
         step_idx += 1
