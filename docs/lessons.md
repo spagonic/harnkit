@@ -100,3 +100,17 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Sintomo**: Push multipli incrementavano la versione senza aggiornare la GitHub Release o lasciavano release vecchie.
 - **Causa radice**: Passi di bump, verify, push e `gh release` eseguiti manualmente.
 - **Soluzione / Workaround**: `scripts/release.py` esegue in sequenza bump → `build_dist.py --sync-global` → `verify_ai_kit.py` → `test_report.py` → `git commit/push` → `gh release create` → eliminazione di tutte le release/tag precedenti.
+
+### [2026-12-16] `harnkit` non riconosciuto su Windows dopo `git clone` + `install-cli`
+- **Autore**: Carlo S.
+- **Area**: `harnkit/scripts/ai_kit.py` (`install-cli`)
+- **Sintomo**: Su Windows PowerShell dopo `git clone`, `harnkit` restituiva `CommandNotFoundException` anche dopo `install-cli`.
+- **Causa radice**: `install-cli` scriveva `harnkit.cmd` in `~/.agents/bin` (non presente in `HKCU\Environment\Path`), si affidava a `WindowsApps` / `$PROFILE` (bloccato se `ExecutionPolicy Restricted`), e non copiava le skill in `~/.agents/skills/`.
+- **Soluzione / Workaround**: `_ensure_windows_user_path()` registra `%USERPROFILE%\.agents\bin` in `HKCU\Environment\Path` via `winreg` + `WM_SETTINGCHANGE`; `_sync_skills_from_clone()` copia automaticamente `harnkit`, `caveman`, `team-memory-mcp` in `~/.agents/skills/`.
+
+### [2026-12-16] CLI human-friendly di default, spinner `%` su `stderr` e guard fuori progetto
+- **Autore**: Carlo S.
+- **Area**: `ui_progress.py` / `self_update.py` / `check_install.py` / `ai_kit.py` / `transcript_telemetry.py`
+- **Sintomo**: Comandi lunghi (`update --all`, `doctor`) senza avanzamento `%`, output JSON grezzo in terminale, `doctor`/`ltm` eseguiti fuori progetto generavano errori.
+- **Causa radice**: Mancanza di formatter CLI separati da `--json` e di guard sul contesto progetto.
+- **Soluzione / Workaround**: Output human-friendly + colori ANSI su TTY di default (tabella `telemetry`, riepiloghi `update`/`projects`/`setup`/`ltm`) con `--json` per CI/test; `ProgressSpinner` con barra `%` su `stderr` (`ui_progress.py`); `doctor` globale fuori progetto e blocco `[INFO]` per comandi project-only.
