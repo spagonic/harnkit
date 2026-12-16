@@ -134,6 +134,55 @@ def _upsert_profile_block(profile_path: Path, block: str) -> bool:
     return True
 
 
+def _ensure_windows_user_path(bin_dir: Path) -> bool:
+    """Ensure bin_dir is in Windows HKCU\\Environment\\Path so harnkit.cmd works in any shell."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg  # noqa: WPS433
+
+        target = str(bin_dir)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            try:
+                cur_val, val_type = winreg.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                cur_val, val_type = "", winreg.REG_EXPAND_SZ
+            parts = [p.strip() for p in str(cur_val).split(";") if p.strip()]
+            if any(p.rstrip("\\/").lower() == target.rstrip("\\/").lower() for p in parts):
+                return False
+            new_val = f"{cur_val.rstrip(';')};{target}" if cur_val.strip() else target
+            winreg.SetValueEx(key, "Path", 0, val_type if val_type in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) else winreg.REG_EXPAND_SZ, new_val)
+        try:
+            ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, None)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def _sync_skills_from_clone() -> list[str]:
+    """When install-cli is run from a cloned repo, copy harnkit/caveman/team-memory-mcp to ~/.agents/skills/."""
+    import shutil  # noqa: WPS433
+
+    skills_root = (Path.home() / ".agents" / "skills").resolve()
+    repo_root = SKILL_ROOT.parent.resolve()
+    if repo_root == skills_root or not (repo_root / "caveman").is_dir():
+        return []
+    skills_root.mkdir(parents=True, exist_ok=True)
+    synced: list[str] = []
+    for pkg in ("harnkit", "caveman", "team-memory-mcp"):
+        src = repo_root / pkg
+        dst = skills_root / pkg
+        if not src.is_dir():
+            continue
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst)
+        synced.append(str(dst))
+    return synced
+
+
 def install_cli(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="harnkit install-cli", description="Install global `harnkit` terminal command (plus `ai-kit` compatibility alias).")
     ap.add_argument("--bin-dir", type=Path, default=None, help="Override target shim directory")
@@ -145,7 +194,14 @@ def install_cli(argv: list[str]) -> int:
     bin_dir = (args.bin_dir or (Path.home() / (".agents/bin" if is_win else ".local/bin"))).expanduser().resolve()
     bin_dir.mkdir(parents=True, exist_ok=True)
 
+    synced_skills: list[str] = []
     target_py = (SCRIPTS_DIR / "ai_kit.py").resolve()
+    if not args.no_profile and args.bin_dir is None:
+        synced_skills = _sync_skills_from_clone()
+        global_ai_kit = (Path.home() / ".agents" / "skills" / "harnkit" / "scripts" / "ai_kit.py").resolve()
+        if global_ai_kit.is_file():
+            target_py = global_ai_kit
+
     created: list[str] = []
 
     for cmd_name, extra_env in (("harnkit", ""), ("ai-kit", "HARNKIT_LEGACY_ALIAS=1 ")):
@@ -208,7 +264,18 @@ def install_cli(argv: list[str]) -> int:
                 if _upsert_profile_block(rc, path_line):
                     profiles_updated.append(str(rc))
 
-    payload = {"status": "installed", "os": "windows" if is_win else "posix", "shims": created, "profiles_updated": profiles_updated}
+    win_path_updated = False
+    if not args.no_profile and args.bin_dir is None and is_win:
+        win_path_updated = _ensure_windows_user_path(bin_dir)
+
+    payload = {
+        "status": "installed",
+        "os": "windows" if is_win else "posix",
+        "shims": created,
+        "profiles_updated": profiles_updated,
+        "windows_user_path_updated": win_path_updated,
+        "skills_synced": synced_skills,
+    }
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
