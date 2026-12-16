@@ -29,12 +29,23 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.2.0"
+AI_KIT_VERSION = "1.2.1"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
 AI_KIT_START = "<!-- AI-KIT:START -->"
 AI_KIT_END = "<!-- AI-KIT:END -->"
+
+HARNKIT_MANAGED_DOCS = (
+    "ltm-operations.md",
+    "README.md",
+    "architecture.md",
+    "decisions.md",
+    "glossary.md",
+    "lessons.md",
+    "runbook.md",
+    "security.md",
+)
 
 HARNKIT_MANAGED_SCRIPTS = (
     "backup.py",
@@ -76,6 +87,7 @@ BACKUP_TARGETS = [
     LEGACY_CONFIG_FILE,
     ".harnkit/policy.json",
     "ai-kit.policy.json",
+    ".harnkit/docs",
     "docs",
     ".harnkit/ltm/config.json",
     ".harnkit/ltm/manifest.json",
@@ -203,7 +215,7 @@ def compute_resource_hashes() -> dict[str, str]:
         ".harnkit/ltm/bin/ltm.py": RESOURCES / "ltm.py",
         ".harnkit/ltm/bin/ltm_web.py": RESOURCES / "ltm_web.py",
         ".harnkit/scripts/backup.py": RESOURCES / "backup.py",
-        "docs/ltm-operations.md": RESOURCES / "ltm-operations.md",
+        ".harnkit/docs/ltm-operations.md": RESOURCES / "ltm-operations.md",
     }
     hashes: dict[str, str] = {}
     for rel, path in files.items():
@@ -268,7 +280,7 @@ def run_interactive_wizard(project: Path, cfg: dict[str, Any], hybrid_detected: 
     h_raw = prompt_str("3. Harness da supportare (es. antigravity,claude,copilot,codex,cursor)", harnesses_default)
     cfg["harnesses"] = [x.strip().lower() for x in h_raw.split(",") if x.strip()]
 
-    cfg["enable_enterprise_docs"] = prompt_bool("4. Generare/completare template enterprise in docs/?", bool(cfg["enable_enterprise_docs"]))
+    cfg["enable_enterprise_docs"] = prompt_bool("4. Generare/completare template enterprise in .harnkit/docs/?", bool(cfg["enable_enterprise_docs"]))
     cfg["enable_ltm"] = prompt_bool("5. Abilitare memoria locale LTM (.harnkit/ltm/)?", bool(cfg["enable_ltm"]))
 
     cfg["enable_caveman"] = prompt_bool("6. Abilitare Caveman Mode (risposte all'osso per risparmiare token)?", bool(cfg["enable_caveman"]))
@@ -287,7 +299,7 @@ def run_interactive_wizard(project: Path, cfg: dict[str, Any], hybrid_detected: 
 
     if hybrid_detected:
         print(f"\nRilevati file ibridi/legacy: {', '.join(hybrid_detected)}")
-        cfg["migrate_hybrid"] = prompt_bool("8. Migrare file ibridi/legacy in docs/ / docs/migrated/?", bool(cfg.get("migrate_hybrid", True)))
+        cfg["migrate_hybrid"] = prompt_bool("8. Migrare file ibridi/legacy in .harnkit/docs/ / .harnkit/docs/migrated/?", bool(cfg.get("migrate_hybrid", True)))
         if cfg["migrate_hybrid"]:
             cfg["cleanup_legacy"] = prompt_bool("   Rimuovere i file legacy originali (.cursorrules, GEMINI.md, ecc.) dopo migrazione?", bool(cfg.get("cleanup_legacy", False)))
     else:
@@ -359,9 +371,9 @@ def migrate_kiro_dir(project: Path, dry_run: bool = False) -> list[str]:
         return []
 
     migrated: list[str] = []
-    docs = project / "docs"
+    docs = project / HARNKIT_DIR / "docs"
     if not dry_run:
-        docs.mkdir(exist_ok=True)
+        docs.mkdir(parents=True, exist_ok=True)
 
     steering_dir = kiro / "steering"
     if steering_dir.exists():
@@ -412,7 +424,7 @@ def migrate_kiro_dir(project: Path, dry_run: bool = False) -> list[str]:
 
 def migrate_hybrid_rules(project: Path, cleanup_legacy: bool = False, dry_run: bool = False) -> list[str]:
     migrated: list[str] = []
-    docs_migrated = project / "docs" / "migrated"
+    docs_migrated = project / HARNKIT_DIR / "docs" / "migrated"
 
     for src_rel, dest_name in ((".cursorrules", "cursorrules.md"), (".windsurfrules", "windsurfrules.md"), ("GEMINI.md", "gemini.md")):
         src = project / src_rel
@@ -538,6 +550,42 @@ def migrate_legacy_root_to_harnkit(project: Path, dry_run: bool = False) -> list
         if leg_tmp.is_dir() and not any(leg_tmp.iterdir()):
             leg_tmp.rmdir()
 
+    # 7. HARNKIT-managed docs in docs/ -> .harnkit/docs/ (preserve any custom project docs!)
+    leg_docs = project / "docs"
+    new_docs = hk / "docs"
+    if leg_docs.is_dir():
+        for name in HARNKIT_MANAGED_DOCS:
+            src_d = leg_docs / name
+            if src_d.is_file():
+                migrated.append(f"docs/{name} -> .harnkit/docs/{name}")
+                if not dry_run:
+                    new_docs.mkdir(parents=True, exist_ok=True)
+                    dest_d = new_docs / name
+                    if not dest_d.exists():
+                        shutil.copy2(src_d, dest_d)
+                    src_d.unlink()
+        for sub_name in ("handoffs", "migrated", "specs"):
+            src_sub = leg_docs / sub_name
+            if src_sub.is_dir():
+                if sub_name == "handoffs":
+                    # Only move handoffs/README.md if that's all there is, or move all handoffs
+                    entries = list(src_sub.iterdir())
+                    if len(entries) == 1 and entries[0].name == "README.md":
+                        migrated.append("docs/handoffs/README.md -> .harnkit/docs/handoffs/README.md")
+                        if not dry_run:
+                            (new_docs / "handoffs").mkdir(parents=True, exist_ok=True)
+                            if not (new_docs / "handoffs" / "README.md").exists():
+                                shutil.copy2(entries[0], new_docs / "handoffs" / "README.md")
+                            shutil.rmtree(src_sub)
+                else:
+                    migrated.append(f"docs/{sub_name}/ -> .harnkit/docs/{sub_name}/")
+                    if not dry_run:
+                        (new_docs / sub_name).mkdir(parents=True, exist_ok=True)
+                        shutil.copytree(src_sub, new_docs / sub_name, dirs_exist_ok=True)
+                        shutil.rmtree(src_sub)
+        if not dry_run and not any(leg_docs.iterdir()):
+            leg_docs.rmdir()
+
     return migrated
 
 
@@ -601,14 +649,14 @@ def setup_ltm(project: Path, dry_run: bool = False) -> None:
             ".harnkit/ltm/bin/ltm.py", ".harnkit/ltm/bin/ltm_web.py",
         ],
         "hooks": [],
-        "steering": ["AGENTS.md", "docs/ltm-operations.md"],
+        "steering": ["AGENTS.md", ".harnkit/docs/ltm-operations.md"],
         "managed_patches": [{"file": ".gitignore", "start_delimiter": "# --- ltm-power ---", "end_delimiter": "# --- /ltm-power ---"}],
     }
     (ltm / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     readme = """# .harnkit/ltm/ — Local Long-Term Memory
 
-Project-local memory managed in a harness-independent way (see `AGENTS.md` and `docs/ltm-operations.md`).
+Project-local memory managed in a harness-independent way (see `AGENTS.md` and `.harnkit/docs/ltm-operations.md`).
 
 ## Commit policy: repo-portable tooling, local-private memory
 
@@ -626,8 +674,8 @@ Project-local memory managed in a harness-independent way (see `AGENTS.md` and `
 """
     (ltm / "README.md").write_text(readme, encoding="utf-8")
 
-    docs = project / "docs"
-    docs.mkdir(exist_ok=True)
+    docs = project / HARNKIT_DIR / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
     shutil.copy2(RESOURCES / "ltm-operations.md", docs / "ltm-operations.md")
 
 
@@ -635,9 +683,9 @@ def scaffold_enterprise_docs(project: Path, dry_run: bool = False) -> list[str]:
     templates_dir = RESOURCES / "docs_templates"
     if not templates_dir.exists():
         return []
-    docs = project / "docs"
+    docs = project / HARNKIT_DIR / "docs"
     if not dry_run:
-        docs.mkdir(exist_ok=True)
+        docs.mkdir(parents=True, exist_ok=True)
     created: list[str] = []
     for src in sorted(templates_dir.rglob("*")):
         if not src.is_file():
@@ -734,9 +782,9 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append("## LTM Memory & Team Documentation (Mandatory Driver)")
             parts.append("")
             if cfg.get("enable_ltm", True):
-                parts.append("- **Personal local memory**: `.harnkit/ltm/` (CLI `python .harnkit/ltm/bin/ltm.py`, Web UI `python .harnkit/ltm/bin/ltm_web.py`, see `docs/ltm-operations.md`).")
+                parts.append("- **Personal local memory**: `.harnkit/ltm/` (CLI `python .harnkit/ltm/bin/ltm.py`, Web UI `python .harnkit/ltm/bin/ltm_web.py`, see `.harnkit/docs/ltm-operations.md`).")
             if cfg.get("enable_enterprise_docs", True):
-                parts.append("- **Shared team docs**: `docs/` with fixed structured schema (see `docs/README.md`).")
+                parts.append("- **Shared team docs**: `.harnkit/docs/` with fixed structured schema (see `.harnkit/docs/README.md`).")
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"- **Live Git sharing (MCP)**: `team-memory` on branch `{cfg.get('team_memory_branch', 'main')}`.")
             parts.append("")
@@ -749,7 +797,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
                 parts.append(f"{init_idx}. Read `.harnkit/ltm/runtime/last-recall.md` and `.harnkit/ltm/runtime/active-context.json`, or run `python .harnkit/ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.")
                 init_idx += 1
             if cfg.get("enable_enterprise_docs", True):
-                parts.append(f"{init_idx}. Read `docs/README.md` and relevant `docs/` files.")
+                parts.append(f"{init_idx}. Read `.harnkit/docs/README.md` and relevant `.harnkit/docs/` files.")
                 init_idx += 1
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"{init_idx}. Pull live shared team updates (`team_recall` on `team-memory-mcp`) and check for doc redundancies/conflicts (`ai-kit doc-merge --shared`).")
@@ -759,8 +807,8 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append("")
             parts.append("### Session End Workflow (\"SESSION END\" / \"FINE SESSIONE\")")
             parts.append("When the user says `\"SESSION END\"` or `\"FINE SESSIONE\"`, run directly:")
-            parts.append("1. Read relevant `docs/` files (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).")
-            parts.append("2. Present a single pre-classified `[LOCAL]` vs `[SHARED]` summary of session learnings for one-shot user confirmation, update `docs/` using existing templates, and run `ai-kit doc-merge` if sections overlap.")
+            parts.append("1. Read relevant `.harnkit/docs/` files (`.harnkit/docs/README.md`, `.harnkit/docs/decisions.md`, `.harnkit/docs/lessons.md`, `.harnkit/docs/architecture.md`, `.harnkit/docs/runbook.md`).")
+            parts.append("2. Present a single pre-classified `[LOCAL]` vs `[SHARED]` summary of session learnings for one-shot user confirmation, update `.harnkit/docs/` using existing templates, and run `harnkit doc-merge` if sections overlap.")
             step_idx = 3
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"{step_idx}. Publish live to Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
@@ -807,9 +855,9 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("## Memoria LTM & Documentazione Team (Driver obbligatorio)")
         parts.append("")
         if cfg.get("enable_ltm", True):
-            parts.append("- **Memoria locale personale**: `.harnkit/ltm/` (CLI `python .harnkit/ltm/bin/ltm.py`, Web UI `python .harnkit/ltm/bin/ltm_web.py`, vedi `docs/ltm-operations.md`).")
+            parts.append("- **Memoria locale personale**: `.harnkit/ltm/` (CLI `python .harnkit/ltm/bin/ltm.py`, Web UI `python .harnkit/ltm/bin/ltm_web.py`, vedi `.harnkit/docs/ltm-operations.md`).")
         if cfg.get("enable_enterprise_docs", True):
-            parts.append("- **Documentazione condivisa di team**: `docs/` con schema strutturato fisso (vedi `docs/README.md`).")
+            parts.append("- **Documentazione condivisa di team**: `.harnkit/docs/` con schema strutturato fisso (vedi `.harnkit/docs/README.md`).")
         if cfg.get("enable_team_mcp", False):
             parts.append(f"- **Condivisione live Git (MCP)**: `team-memory` su branch `{cfg.get('team_memory_branch', 'main')}`.")
         parts.append("")
@@ -822,7 +870,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append(f"{init_idx}. Leggi `.harnkit/ltm/runtime/last-recall.md` e `.harnkit/ltm/runtime/active-context.json`, oppure esegui `python .harnkit/ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.")
             init_idx += 1
         if cfg.get("enable_enterprise_docs", True):
-            parts.append(f"{init_idx}. Leggi `docs/README.md` e i file `docs/` pertinenti.")
+            parts.append(f"{init_idx}. Leggi `.harnkit/docs/README.md` e i file `.harnkit/docs/` pertinenti.")
             init_idx += 1
         if cfg.get("enable_team_mcp", False):
             parts.append(f"{init_idx}. Scarica aggiornamenti live condivisi (`team_recall` su `team-memory-mcp`) e verifica ridondanze/conflitti (`ai-kit doc-merge --shared`).")
@@ -838,8 +886,8 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("")
         parts.append("### Workflow di fine sessione (\"SESSION END\" / \"FINE SESSIONE\")")
         parts.append("Quando l'utente dice `\"SESSION END\"` o `\"FINE SESSIONE\"`, esegui direttamente:")
-        parts.append("1. Leggi i file pertinenti in `docs/` (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).")
-        parts.append("2. Mostra un riepilogo unico pre-classificato `[LOCAL]` vs `[SHARED]` per conferma in blocco, aggiorna `docs/` rispettando i template esistenti ed esegui `ai-kit doc-merge` se ci sono sezioni sovrapposte.")
+        parts.append("1. Leggi i file pertinenti in `.harnkit/docs/` (`.harnkit/docs/README.md`, `.harnkit/docs/decisions.md`, `.harnkit/docs/lessons.md`, `.harnkit/docs/architecture.md`, `.harnkit/docs/runbook.md`).")
+        parts.append("2. Mostra un riepilogo unico pre-classificato `[LOCAL]` vs `[SHARED]` per conferma in blocco, aggiorna `.harnkit/docs/` rispettando i template esistenti ed esegui `harnkit doc-merge` se ci sono sezioni sovrapposte.")
         step_idx = 3
         if cfg.get("enable_team_mcp", False):
             parts.append(f"{step_idx}. Pubblica live su Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
@@ -847,7 +895,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         if cfg.get("enable_ltm", True):
             parts.append(f"{step_idx}. Salva checkpoint locale (`ltm.py checkpoint`) e rigenera runtime (`ltm.py regenerate`).")
             step_idx += 1
-        parts.append(f"{step_idx}. Valuta gli script in `.harnkit/tmp/`: se utili al progetto, promuovili a script strutturali in `scripts/` con documentazione ed esempi d'uso in `docs/` (altrimenti rimuovili).")
+        parts.append(f"{step_idx}. Valuta gli script in `.harnkit/tmp/`: se utili al progetto, promuovili a script strutturali in `scripts/` con documentazione ed esempi d'uso in `.harnkit/docs/` (altrimenti rimuovili).")
         step_idx += 1
         parts.append(f"{step_idx}. Controlla i backup più vecchi di 1 settimana (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) e **chiedi sempre all'utente** se svecchiarli (`--prune`) oppure mantenerli.")
 
@@ -881,7 +929,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
 def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run: bool = False) -> None:
     if dry_run:
         return
-    docs = project / "docs"
+    docs = project / HARNKIT_DIR / "docs"
     doc_files = sorted(
         str(p.relative_to(project)).replace("\\", "/")
         for p in docs.rglob("*.md")
@@ -891,9 +939,11 @@ def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run
     agents_path = project / "AGENTS.md"
     if agents_path.exists():
         text = agents_path.read_text(encoding="utf-8", errors="replace")
-        text = text.replace(".kiro/steering/", "docs/")
+        text = text.replace(".kiro/steering/", ".harnkit/docs/")
         text = text.replace("python scripts/backup.py", "python .harnkit/scripts/backup.py")
         text = text.replace("in `tmp/`", "in `.harnkit/tmp/`")
+        text = text.replace("`docs/`", "`.harnkit/docs/`")
+        text = text.replace("`docs/ltm-operations.md`", "`.harnkit/docs/ltm-operations.md`")
         if AI_KIT_START in text and AI_KIT_END in text:
             text = re.sub(
                 re.escape(AI_KIT_START) + r"[\s\S]*?" + re.escape(AI_KIT_END) + r"\r?\n?",
@@ -906,7 +956,7 @@ def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run
         agents_path.write_text(text, encoding="utf-8")
     else:
         lang = detect_lang(str(cfg.get("language", "auto")))
-        docs_list = "\n".join(f"- `{d}`" for d in doc_files) if doc_files else "- `docs/ltm-operations.md`"
+        docs_list = "\n".join(f"- `{d}`" for d in doc_files) if doc_files else "- `.harnkit/docs/ltm-operations.md`"
         if lang == "en":
             content = f"""# AGENTS.md — {cfg.get('project_name', project.name)} (AI-KIT Harness-Independent)
 
@@ -918,8 +968,8 @@ Shared instructions for any AI coding agent/harness ({', '.join(cfg.get('harness
 2. **Read-only analysis**: if the user asks only to analyze/verify without modifications, remain strictly read-only.
 3. **Automatic backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason "<reason>"`.
 4. **Never use inline scripts — Engineered scripts in `.harnkit/tmp/`**: always create temporary scripts in `.harnkit/tmp/` (parameterized, reusable, with `--help`/`Get-Help`) and promote useful ones to `scripts/` at session end.
-5. **Consult `docs/` before acting**: read relevant project documentation before modifying code or configurations.
-6. **Update `docs/` after discoveries**: keep project documentation aligned using the structured templates.
+5. **Consult `.harnkit/docs/` before acting**: read relevant project documentation before modifying code or configurations.
+6. **Update `.harnkit/docs/` after discoveries**: keep project documentation aligned using the structured templates.
 7. **Never infer**: report only verified facts; explicitly label any hypothesis as inferred.
 
 {ai_kit_block}
@@ -938,8 +988,8 @@ Istruzioni condivise per qualsiasi AI coding agent/harness ({', '.join(cfg.get('
 2. **Analisi esplicita**: se l'utente chiede solo di analizzare/verificare senza modifiche, resta in sola lettura.
 3. **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason "<motivo>"`.
 4. **Mai scripting inline — Script ingegnerizzati in `.harnkit/tmp/`**: crea sempre script temporanei in `.harnkit/tmp/` (parametrici, riutilizzabili, con `--help`/`Get-Help`) e promuovi quelli utili in `scripts/` a fine sessione.
-5. **Consultare `docs/` prima di operare**: leggere la documentazione di progetto pertinente prima di modificare codice o configurazioni.
-6. **Aggiornare `docs/` dopo scoperte**: mantenere allineata la documentazione di progetto seguendo i template strutturati.
+5. **Consultare `.harnkit/docs/` prima di operare**: leggere la documentazione di progetto pertinente prima di modificare codice o configurazioni.
+6. **Aggiornare `.harnkit/docs/` dopo scoperte**: mantenere allineata la documentazione di progetto seguendo i template strutturati.
 7. **Mai inferire**: solo fatti verificati, dichiarare ipotesi come tali.
 
 {ai_kit_block}

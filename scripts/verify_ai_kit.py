@@ -129,6 +129,10 @@ def check_legacy_migration_e2e(root: Path) -> None:
         (proj / "scripts").mkdir()
         (proj / "scripts" / "backup.py").write_text("# legacy\n", encoding="utf-8")
         (proj / "scripts" / "user_custom.py").write_text("# user script\n", encoding="utf-8")
+        (proj / "docs").mkdir()
+        (proj / "docs" / "ltm-operations.md").write_text("# old\n", encoding="utf-8")
+        (proj / "docs" / "README.md").write_text("# old readme\n", encoding="utf-8")
+        (proj / "docs" / "user_doc.md").write_text("# custom project doc\n", encoding="utf-8")
         (proj / ".ai-kit-backup" / "20260101-000000").mkdir(parents=True)
         (proj / ".ai-kit-backup" / "20260101-000000" / "note.txt").write_text("old-bk\n", encoding="utf-8")
         (proj / ".gitignore").write_text("# --- ltm-power ---\nltm/store/*.jsonl\ntmp/\n# --- /ltm-power ---\n", encoding="utf-8")
@@ -146,6 +150,10 @@ def check_legacy_migration_e2e(root: Path) -> None:
             ((proj / ".harnkit" / "policy.json").is_file(), "migration: missing .harnkit/policy.json"),
             ("keep me" in (proj / ".harnkit" / "ltm" / "store" / "checkpoints.jsonl").read_text(encoding="utf-8"), "migration: lost checkpoint"),
             ((proj / ".harnkit" / "scripts" / "backup.py").is_file(), "migration: missing .harnkit/scripts/backup.py"),
+            ((proj / ".harnkit" / "docs" / "ltm-operations.md").is_file(), "migration: missing .harnkit/docs/ltm-operations.md"),
+            ((proj / ".harnkit" / "docs" / "README.md").is_file(), "migration: missing .harnkit/docs/README.md"),
+            ((proj / "docs" / "user_doc.md").is_file(), "migration: clobbered user docs/user_doc.md"),
+            (not (proj / "docs" / "ltm-operations.md").exists(), "migration: legacy docs/ltm-operations.md still present"),
             ((proj / ".harnkit" / "backup" / "20260101-000000" / "note.txt").is_file(), "migration: lost old backup"),
             ((proj / "scripts" / "user_custom.py").is_file(), "migration: clobbered user scripts/user_custom.py"),
             (not (proj / ".ai-kit.json").exists(), "migration: legacy .ai-kit.json still present"),

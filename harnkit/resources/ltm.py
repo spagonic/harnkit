@@ -991,7 +991,7 @@ def cmd_teardown(args):
         if os.path.isabs(p) or ".." in p:
             _err(f"unsafe path in manifest: {p} — aborting")
             sys.exit(1)
-        if not (p.startswith("ltm/") or p.startswith(".harnkit/ltm/") or p in ("AGENTS.md", "docs/ltm-operations.md")):
+        if not (p.startswith("ltm/") or p.startswith(".harnkit/ltm/") or p in ("AGENTS.md", "docs/ltm-operations.md", ".harnkit/docs/ltm-operations.md")):
             _err(f"path outside allowlist: {p} — aborting")
             sys.exit(1)
     plan = {"files": all_paths, "managed_patches": manifest.get("managed_patches", [])}

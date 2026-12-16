@@ -242,12 +242,13 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
     else:
         results.append(check_item("project_gitignore", False, "missing .gitignore"))
 
-    docs_ok = (project / "docs" / "ltm-operations.md").is_file() and (project / "docs" / "README.md").is_file()
+    docs_dir = _hk_path(project, ".harnkit/docs", "docs")
+    docs_ok = (docs_dir / "ltm-operations.md").is_file() and (docs_dir / "README.md").is_file()
     results.append(
         check_item(
             "project_docs",
             docs_ok,
-            "docs/README.md + docs/ltm-operations.md present" if docs_ok else "missing docs/README.md or docs/ltm-operations.md",
+            ".harnkit/docs/README.md + ltm-operations.md present" if docs_ok else "missing .harnkit/docs/README.md or ltm-operations.md",
         )
     )
 
@@ -283,7 +284,7 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
             f"{prefix}scripts/backup.py": res_dir / "backup.py",
             f"{prefix}scripts/backup_web.py": res_dir / "backup_web.py",
             f"{prefix}scripts/secret_guard.py": res_dir / "secret_guard.py",
-            "docs/ltm-operations.md": res_dir / "ltm-operations.md",
+            f"{prefix}docs/ltm-operations.md": res_dir / "ltm-operations.md",
         }
         drifted = []
         for rel, src in pairs.items():
@@ -380,7 +381,8 @@ def check_policy_and_secrets(
             results.append(check_item("policy_backup_script", bk_ok, ".harnkit/scripts/backup.py required by policy"))
         req_docs = policy.get("required_docs") or []
         if req_docs:
-            missing_docs = [d for d in req_docs if not (project / "docs" / d).is_file()]
+            docs_dir = _hk_path(project, ".harnkit/docs", "docs")
+            missing_docs = [d for d in req_docs if not (docs_dir / d).is_file()]
             results.append(check_item("policy_required_docs", len(missing_docs) == 0, "all policy docs present" if not missing_docs else f"missing docs: {missing_docs}"))
 
     if scan_secrets or policy.get("block_secrets"):
@@ -390,7 +392,7 @@ def check_policy_and_secrets(
         if not sg_path.is_file():
             sg_path = _hk_path(project, ".harnkit/scripts/secret_guard.py", "scripts/secret_guard.py")
         if sg_path.is_file():
-            targets = [str(project / t) for t in ("AGENTS.md", "docs", ".mcp.json", ".vscode/mcp.json") if (project / t).exists()]
+            targets = [str(project / t) for t in ("AGENTS.md", ".harnkit/docs", "docs", ".mcp.json", ".vscode/mcp.json") if (project / t).exists()]
             if targets:
                 rc, out, err = run_cmd([sys.executable, str(sg_path), "--json", *targets], cwd=project)
                 try:
