@@ -52,22 +52,17 @@ Estrai `harnkit.zip` in una cartella locale (es. `C:\temp\harnkit-dist` su Windo
 
 ## Fase 3 — Installa le skill globali (`harnkit` + `caveman` + `team-memory-mcp`)
 
-### Opzione A — Installazione globale (consigliata, valida per tutti i progetti)
+### Opzione A — Installazione globale + CLI `harnkit` (consigliata, 1 comando)
 
 - **Windows (PowerShell)**:
   ```powershell
-  New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-  Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
-  Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
-  Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
+  python .\harnkit\scripts\ai_kit.py install-cli
   ```
 - **Linux / macOS**:
   ```bash
-  mkdir -p ~/.agents/skills
-  cp -r ./harnkit ~/.agents/skills/harnkit
-  cp -r ./caveman ~/.agents/skills/caveman
-  cp -r ./team-memory-mcp ~/.agents/skills/team-memory-mcp
+  python3 ./harnkit/scripts/ai_kit.py install-cli
   ```
+Copia automaticamente `harnkit`, `caveman` e `team-memory-mcp` in `~/.agents/skills/`, aggiunge `~/.agents/bin` al `PATH` utente Windows (o `~/.local/bin` su POSIX) e installa `harnkit` / `ai-kit`. Riavvia il terminale e verifica con `harnkit doctor`.
 
 ### Opzione B — Installazione locale a un singolo progetto
 

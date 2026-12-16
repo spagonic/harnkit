@@ -31,15 +31,15 @@ When installing HARNKIT on an existing repository:
 harnkit setup /path/to/repo --profile enterprise
 ```
 - **Existing `docs/*.md` are never overwritten** (only missing structured templates are added).
-- **Pre-edit backup** is created in `.ai-kit-backup/` before touching `AGENTS.md`, `CLAUDE.md`, or `.github/copilot-instructions.md`.
+- **Pre-edit backup** is created in `.harnkit/backup/` before touching `AGENTS.md`, `CLAUDE.md`, or `.github/copilot-instructions.md` (and legacy files are migrated safely into `.harnkit/`).
 - **Cross-harness wrappers** keep Antigravity, Claude Code, Copilot, Codex, Kiro, and Cursor aligned on the same `AGENTS.md`.
 
 ---
 
 ## 3. Session Lifecycle & Token Efficiency (`SESSION START` / `SESSION END`)
 
-- **`SESSION START` / `INIZIO SESSIONE`**: checks HARNKIT version (12h TTL), reads `ltm/runtime/last-recall.md` and `docs/`, pulls live `team-memory` updates (`team_recall`), and runs `doc-merge --shared` (read-only) to flag colleague updates or conflicts.
-- **`SESSION END` / `FINE SESSIONE`**: presents a single pre-classified `[LOCAL]` vs `[SHARED]` list for one-shot confirmation, updates `docs/` / `team-memory`, saves LTM checkpoint + `regenerate`, cleans `tmp/`, and checks backups older than 7 days.
+- **`SESSION START` / `INIZIO SESSIONE`**: checks HARNKIT version (12h TTL; also runs on 1st turn of normal chats), reads `.harnkit/ltm/runtime/last-recall.md` and `docs/`, pulls live `team-memory` updates (`team_recall`), and runs `doc-merge --shared` (read-only) to flag colleague updates or conflicts.
+- **`SESSION END` / `FINE SESSIONE`**: auto-saves `[LOCAL]` LTM checkpoint + `regenerate`, asks one-shot confirmation for `[SHARED]` `docs/` + optional `git commit/push`, cleans `.harnkit/tmp/`, and checks backups older than 7 days.
 - **Caveman Mode (`🦴`)**: drops filler/prose while keeping paths, symbols, errors, and code blocks exact.
 
 ---

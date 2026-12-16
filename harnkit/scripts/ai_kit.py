@@ -176,9 +176,25 @@ def _sync_skills_from_clone() -> list[str]:
         dst = skills_root / pkg
         if not src.is_dir():
             continue
-        if dst.exists():
-            shutil.rmtree(dst)
-        shutil.copytree(src, dst)
+        shutil.copytree(
+            src,
+            dst,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        # Best-effort cleanup of stale files without deleting `dst` itself (avoids Windows WinError 32).
+        for old_item in sorted(dst.rglob("*"), key=lambda p: -len(str(p))):
+            if "__pycache__" in old_item.parts:
+                continue
+            rel = old_item.relative_to(dst)
+            if not (src / rel).exists():
+                try:
+                    if old_item.is_file() or old_item.is_symlink():
+                        old_item.unlink()
+                    elif old_item.is_dir() and not any(old_item.iterdir()):
+                        old_item.rmdir()
+                except OSError:
+                    pass
         synced.append(str(dst))
     return synced
 
@@ -287,8 +303,70 @@ def install_cli(argv: list[str]) -> int:
     return 0
 
 
+def _print_ltm_human(subcmd: str, raw: str) -> None:
+    """Render ltm.py JSON output as a readable summary while keeping raw fallback."""
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if not lines:
+        return
+    try:
+        data = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        print(raw)
+        return
+    if not isinstance(data, dict):
+        print(raw)
+        return
+
+    if subcmd == "health":
+        overall = str(data.get("overall", "unknown")).upper()
+        print(f"[{overall}] LTM Health ({data.get('state', '')})")
+        print(f"  Ledger integrity : {data.get('ledger_integrity')}")
+        print(f"  Budget / E2E     : {data.get('budget_status')} / {data.get('e2e_probe')}")
+        print(f"  Mode             : {data.get('hook_status')}")
+        sem = data.get("semantic_coverage") or {}
+        if sem:
+            print(f"  Last checkpoint  : {sem.get('last_checkpoint_age_hours')}h ago ({sem.get('status')})")
+        return
+
+    for k, v in data.items():
+        if isinstance(v, list):
+            print(f"  {k} ({len(v)}):")
+            for item in v[:15]:
+                if isinstance(item, dict):
+                    summary = item.get("summary") or item.get("path") or item.get("session_id") or item.get("id") or json.dumps(item, ensure_ascii=False)
+                    print(f"    - {summary}")
+                else:
+                    print(f"    - {item}")
+            if len(v) > 15:
+                print(f"    ... (+{len(v) - 15} more)")
+        elif isinstance(v, dict):
+            compact = ", ".join(f"{sk}={sv}" for sk, sv in v.items())
+            print(f"  {k}: {compact}")
+        else:
+            print(f"  {k}: {v}")
+
+
 def _resolve_project(project_arg: str) -> Path:
     return Path(project_arg).expanduser().resolve() if project_arg.strip() else Path.cwd().resolve()
+
+
+def _is_harnkit_project(proj: Path) -> bool:
+    return any(
+        (proj / rel).exists()
+        for rel in (".harnkit/config.json", ".ai-kit.json", "AGENTS.md", ".harnkit/ltm", "ltm")
+    )
+
+
+def _require_project(cmd: str, proj: Path, lang: str) -> bool:
+    if _is_harnkit_project(proj):
+        return True
+    msg = (
+        f"[INFO] `{cmd}` richiede un progetto HARNKIT. Spostati in un progetto, passa `--project <path>`, oppure inizializza con `harnkit setup`."
+        if lang == "it"
+        else f"[INFO] `{cmd}` requires a HARNKIT project. Run inside a project, pass `--project <path>`, or initialize with `harnkit setup`."
+    )
+    print(msg, file=sys.stderr)
+    return False
 
 
 def _run(cmd: list[str], cwd: Path | None = None, lang: str = "en") -> int:
@@ -350,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(prereq_py), "--lang", lang, *rest], cwd=proj, lang=lang)
 
     if cmd == "local-doc":
+        if not _require_project(cmd, proj, lang):
+            return 2
         ltm_web = proj / ".harnkit" / "ltm" / "bin" / "ltm_web.py"
         if not ltm_web.is_file():
             ltm_web = proj / "ltm" / "bin" / "ltm_web.py"
@@ -360,6 +440,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(ltm_web), *lw_args], cwd=proj, lang=lang)
 
     if cmd == "shared-doc":
+        if not _require_project(cmd, proj, lang):
+            return 2
         team_web = SKILL_ROOT.parent / "team-memory-mcp" / "team_web.py"
         if not team_web.is_file():
             print(f"[ERR] {team_web} non trovato.", file=sys.stderr)
@@ -414,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
                 web_args = web_args[:idx]
 
         if reason or no_web:
+            if not _require_project(cmd, proj, lang):
+                return 2
             bk_cmd = [sys.executable, str(bk_py), "--project", str(proj)]
             if reason:
                 bk_cmd += ["--reason", reason]
@@ -442,8 +526,11 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("doctor", "check"):
         check_py = SCRIPTS_DIR / "check_install.py"
         args = [a for a in rest if a != "--no-mcp"]
-        if "--project" not in args:
+        is_harnkit_proj = any((proj / rel).is_file() for rel in (".harnkit/config.json", ".ai-kit.json", "AGENTS.md"))
+        if "--project" not in args and (known.project.strip() or is_harnkit_proj):
             args = ["--project", str(proj), *args]
+        elif "--project" not in args and "--json" not in args:
+            print(f"[INFO] {proj} is not a HARNKIT project — running global health check only.", file=sys.stderr)
         if "--with-mcp" not in args and "--no-mcp" not in rest:
             args = ["--with-mcp", *args]
         if "--strict" not in args:
@@ -451,29 +538,40 @@ def main(argv: list[str] | None = None) -> int:
         rc = _run([sys.executable, str(check_py), *args], cwd=proj, lang=lang)
         try:
             import self_update as _su  # noqa: WPS433
-            _su.register_project(proj)
+            if is_harnkit_proj or known.project.strip():
+                _su.register_project(proj)
         except Exception:
             pass
         return rc
 
     if cmd == "ci-check":
+        if not _require_project(cmd, proj, lang):
+            return 2
         check_py = SCRIPTS_DIR / "check_install.py"
         return _run([sys.executable, str(check_py), "--project", str(proj), "--strict", "--policy", "--scan-secrets", *rest], cwd=proj, lang=lang)
 
     if cmd == "secret-scan":
+        if not rest and not known.project.strip() and not _require_project(cmd, proj, lang):
+            return 2
         sg_py = next((p for p in (proj / ".harnkit" / "scripts" / "secret_guard.py", proj / "scripts" / "secret_guard.py", RESOURCES_DIR / "secret_guard.py") if p.is_file()), RESOURCES_DIR / "secret_guard.py")
         return _run([sys.executable, str(sg_py), *rest], cwd=proj, lang=lang)
 
     if cmd == "digest":
+        if not _require_project(cmd, proj, lang):
+            return 2
         team_web = SKILL_ROOT.parent / "team-memory-mcp" / "team_web.py"
         return _run([sys.executable, str(team_web), "--project", str(proj), "--digest", *rest], cwd=proj, lang=lang)
 
     if cmd == "doc-merge":
+        if not _require_project(cmd, proj, lang):
+            return 2
         dm_py = next((p for p in (proj / ".harnkit" / "scripts" / "doc_merge.py", proj / "scripts" / "doc_merge.py", RESOURCES_DIR / "doc_merge.py") if p.is_file()), RESOURCES_DIR / "doc_merge.py")
         dm_args = list(rest) if "--project" in rest else ["--project", str(proj), *rest]
         return _run([sys.executable, str(dm_py), *dm_args], cwd=proj, lang=lang)
 
     if cmd == "promote":
+        if not _require_project(cmd, proj, lang):
+            return 2
         dm_py = next((p for p in (proj / ".harnkit" / "scripts" / "doc_merge.py", proj / "scripts" / "doc_merge.py", RESOURCES_DIR / "doc_merge.py") if p.is_file()), RESOURCES_DIR / "doc_merge.py")
         pm_args = ["--promote", *(list(rest) if "--project" in rest else ["--project", str(proj), *rest])]
         return _run([sys.executable, str(dm_py), *pm_args], cwd=proj, lang=lang)
@@ -494,15 +592,29 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(tel_py), *rest], cwd=proj, lang=lang)
 
     if cmd == "ltm":
+        if not _require_project(cmd, proj, lang):
+            return 2
         ltm_py = proj / ".harnkit" / "ltm" / "bin" / "ltm.py"
         if not ltm_py.is_file():
             ltm_py = proj / "ltm" / "bin" / "ltm.py"
         if not ltm_py.is_file():
             print(f"[ERR] {proj / '.harnkit' / 'ltm' / 'bin' / 'ltm.py'} non trovato. Esegui prima `/harnkit setup`.", file=sys.stderr)
             return 1
-        return _run([sys.executable, str(ltm_py), *rest], cwd=proj, lang=lang)
+        want_json = "--json" in rest
+        ltm_args = [a for a in rest if a != "--json"]
+        if want_json:
+            return _run([sys.executable, str(ltm_py), *ltm_args], cwd=proj, lang=lang)
+        proc = subprocess.run([sys.executable, str(ltm_py), *ltm_args], cwd=str(proj), capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        if proc.stderr.strip():
+            print(proc.stderr.strip(), file=sys.stderr)
+        if proc.stdout.strip():
+            subcmd = ltm_args[0].lower() if ltm_args else ""
+            _print_ltm_human(subcmd, proc.stdout)
+        return proc.returncode
 
     if cmd == "mcp-probe":
+        if not _require_project(cmd, proj, lang):
+            return 2
         probe_py = next((p for p in (proj / ".harnkit" / "scripts" / "mcp_probe.py", proj / "scripts" / "mcp_probe.py", RESOURCES_DIR / "mcp_probe.py") if p.is_file()), RESOURCES_DIR / "mcp_probe.py")
         probe_args = list(rest)
         cfg_file: Path | None = None
@@ -536,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
         return install_cli(rest)
 
     if cmd == "hooks":
+        if not _require_project(cmd, proj, lang):
+            return 2
         hooks_py = SCRIPTS_DIR / "hooks_mgr.py"
         h_args = list(rest) if "--project" in rest else [*rest, "--project", str(proj)]
         return _run([sys.executable, str(hooks_py), *h_args], cwd=proj, lang=lang)

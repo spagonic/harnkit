@@ -41,26 +41,26 @@ def parse_last_json(text: str) -> dict[str, Any]:
 
 
 FIX_HINTS: dict[str, str] = {
-    "python_version": "Install Python >= 3.10 (run `ai-kit prereqs` for OS instructions).",
-    "git": "Install Git and ensure it is in PATH (run `ai-kit prereqs`).",
-    "skill_ai_kit": "Reinstall global skills (`ai-kit update` or copy ai-kit/ to ~/.agents/skills/).",
-    "skill_caveman": "Copy caveman/ into ~/.agents/skills/caveman (or run `ai-kit update`).",
+    "python_version": "Install Python >= 3.10 (run `harnkit prereqs` for OS instructions).",
+    "git": "Install Git and ensure it is in PATH (run `harnkit prereqs`).",
+    "skill_ai_kit": "Reinstall global skills (`harnkit update` or copy harnkit/ to ~/.agents/skills/).",
+    "skill_caveman": "Copy caveman/ into ~/.agents/skills/caveman (or run `harnkit update`).",
     "team_memory_mcp": "Check `team-memory-mcp/server.py --selftest` and Git credentials.",
-    "project_AGENTS_md": "Run `ai-kit setup --yes` inside the project to regenerate AGENTS.md.",
-    "project_backup_py": "Run `ai-kit setup --yes` inside the project to install scripts/backup.py.",
-    "project_gitignore": "Run `ai-kit setup --yes` to patch .gitignore.",
-    "project_docs": "Run `ai-kit setup --yes` to scaffold missing docs/ templates.",
-    "project_ltm_health": "Run `ai-kit ltm repair` or `ai-kit ltm regenerate` inside the project.",
-    "project_ltm_validate": "Run `ai-kit ltm validate` / `ai-kit ltm repair` inside the project.",
-    "project_ltm_selftest": "Run `ai-kit setup --yes` to refresh ltm/bin/ltm.py.",
-    "project_drift": "Run `ai-kit setup --yes` (or `ai-kit update`) inside the project to sync files with global ai-kit.",
-    "project_mcp_json": "Run `ai-kit setup --yes` to regenerate .mcp.json.",
-    "project_vscode_mcp_json": "Run `ai-kit setup --yes` to regenerate .vscode/mcp.json.",
-    "project_git_credential_helper": "Run `ai-kit setup --yes` to install scripts/git_credential_gh_user.py.",
-    "policy_team_mcp": "Configure team-memory-mcp (`ai-kit setup -i`) as required by ai-kit.policy.json.",
-    "policy_backup_script": "Run `ai-kit setup --yes` to install scripts/backup.py.",
-    "policy_required_docs": "Run `ai-kit setup --yes` or create the missing docs/ files listed above.",
-    "secret_guard_scan": "Remove or redact the detected secrets/PII (run `ai-kit secret-scan` for details).",
+    "project_AGENTS_md": "Run `harnkit setup --yes` inside the project to regenerate AGENTS.md.",
+    "project_backup_py": "Run `harnkit setup --yes` inside the project to install .harnkit/scripts/backup.py.",
+    "project_gitignore": "Run `harnkit setup --yes` to patch .gitignore.",
+    "project_docs": "Run `harnkit setup --yes` to scaffold missing docs/ templates.",
+    "project_ltm_health": "Run `harnkit ltm repair` or `harnkit ltm regenerate` inside the project.",
+    "project_ltm_validate": "Run `harnkit ltm validate` / `harnkit ltm repair` inside the project.",
+    "project_ltm_selftest": "Run `harnkit setup --yes` to refresh .harnkit/ltm/bin/ltm.py.",
+    "project_drift": "Run `harnkit setup --yes` (or `harnkit update`) inside the project to sync files with global harnkit.",
+    "project_mcp_json": "Run `harnkit setup --yes` to regenerate .mcp.json.",
+    "project_vscode_mcp_json": "Run `harnkit setup --yes` to regenerate .vscode/mcp.json.",
+    "project_git_credential_helper": "Run `harnkit setup --yes` to install .harnkit/scripts/git_credential_gh_user.py.",
+    "policy_team_mcp": "Configure team-memory-mcp (`harnkit setup -i`) as required by policy.json.",
+    "policy_backup_script": "Run `harnkit setup --yes` to install .harnkit/scripts/backup.py.",
+    "policy_required_docs": "Run `harnkit setup --yes` or create the missing docs/ files listed above.",
+    "secret_guard_scan": "Remove or redact the detected secrets/PII (run `harnkit secret-scan` for details).",
 }
 
 
@@ -480,16 +480,51 @@ def main() -> int:
     skills_root = find_skills_root(args.skills_root)
 
     checks: list[dict[str, Any]] = []
-    checks.extend(check_prerequisites())
-    checks.extend(check_skills(skills_root))
-    if args.with_mcp:
-        checks.extend(check_mcp(find_mcp_server(script_path, skills_root)))
-    if args.project:
-        proj_res = args.project.resolve()
-        checks.extend(check_project(proj_res, skills_root=skills_root, strict=args.strict))
-        if args.policy or args.scan_secrets:
-            checks.extend(check_policy_and_secrets(proj_res, skills_root, use_policy=args.policy, scan_secrets=args.scan_secrets))
-    checks.append(check_storage_telemetry(args.project.resolve() if args.project else None))
+    total_steps = 3 + (1 if args.with_mcp else 0) + (1 if args.project else 0) + (1 if (args.project and (args.policy or args.scan_secrets)) else 0)
+    try:
+        from ui_progress import ProgressSpinner  # noqa: WPS433
+
+        sp = ProgressSpinner("Checking prerequisites...", enabled=(not args.json and sys.stderr.isatty()))
+    except Exception:
+        class _Noop:
+            def update(self, _lbl: str) -> None:
+                pass
+
+            def set_progress(self, _cur: int, _tot: int, _lbl: str | None = None) -> None:
+                pass
+
+            def __enter__(self) -> "_Noop":
+                return self
+
+            def __exit__(self, *_: Any) -> None:
+                pass
+
+        sp = _Noop()
+
+    step = 0
+    with sp:
+        step += 1
+        sp.set_progress(step, total_steps, "Checking prerequisites...")
+        checks.extend(check_prerequisites())
+        step += 1
+        sp.set_progress(step, total_steps, "Checking global skills...")
+        checks.extend(check_skills(skills_root))
+        if args.with_mcp:
+            step += 1
+            sp.set_progress(step, total_steps, "Running team-memory-mcp --selftest...")
+            checks.extend(check_mcp(find_mcp_server(script_path, skills_root)))
+        if args.project:
+            proj_res = args.project.resolve()
+            step += 1
+            sp.set_progress(step, total_steps, f"Checking project {proj_res.name}...")
+            checks.extend(check_project(proj_res, skills_root=skills_root, strict=args.strict))
+            if args.policy or args.scan_secrets:
+                step += 1
+                sp.set_progress(step, total_steps, f"Checking policy & secrets on {proj_res.name}...")
+                checks.extend(check_policy_and_secrets(proj_res, skills_root, use_policy=args.policy, scan_secrets=args.scan_secrets))
+        step += 1
+        sp.set_progress(step, total_steps, "Collecting storage telemetry...")
+        checks.append(check_storage_telemetry(args.project.resolve() if args.project else None))
 
     failed_required = [c for c in checks if c["required"] and not c["ok"]]
     overall_ok = len(failed_required) == 0

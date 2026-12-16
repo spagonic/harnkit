@@ -29,7 +29,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.2.5"
+AI_KIT_VERSION = "1.2.6"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
@@ -1207,6 +1207,33 @@ def apply_to_project(project: Path, cfg: dict[str, Any], dry_run: bool = False) 
     return result
 
 
+def _print_setup_summary(results: list[dict[str, Any]]) -> None:
+    for r in results:
+        name = r.get("project", "?")
+        if r.get("error"):
+            print(f"[FAIL] {name}: {r['error']}")
+            continue
+        if r.get("cancelled"):
+            print(f"[CANCELLED] {name}")
+            continue
+        mode = "DRY-RUN" if r.get("dry_run") else "OK"
+        print(f"[{mode}] HARNKIT Setup — {name} (config: {r.get('config_file')})")
+        if r.get("backup_dir"):
+            print(f"  Backup  : {r['backup_dir']} ({len(r.get('backed_up') or [])} items)")
+        mig = r.get("migrated_files") or []
+        if mig:
+            print(f"  Migrated: {len(mig)} item(s)")
+        docs = r.get("scaffolded_docs") or []
+        if docs:
+            print(f"  Docs    : {len(docs)} template(s) created")
+        if "health" in r:
+            print(f"  LTM     : health={r.get('health')} valid={r.get('valid')}")
+        if r.get("mcp_reload_note"):
+            print(f"  MCP     : {r['mcp_reload_note']}")
+        for hint in r.get("manual_actions") or []:
+            print(f"  [MANUAL] {hint}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Interactive & re-runnable AI-KIT setup wizard.")
     parser.add_argument("projects", nargs="*", help="Target project path(s) (default: current directory in interactive mode)")
@@ -1227,6 +1254,7 @@ def main() -> int:
     parser.add_argument("--team-gh-user", default=None, help="GitHub account (logged in gh) used to push team memory, without gh auth switch")
     parser.add_argument("--team-git-email", default=None, help="Commit email for team memory (e.g. <id>+<user>@users.noreply.github.com)")
     parser.add_argument("--author", default=None, help="Author name for AGENTS/team records (overrides .ai-kit.json)")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON instead of human-friendly summary")
     args = parser.parse_args()
 
     use_interactive = args.interactive or (not args.non_interactive and sys.stdin.isatty())
@@ -1319,7 +1347,10 @@ def main() -> int:
                 res["hooks"] = {"ok": False, "error": str(exc)}
         results.append(res)
 
-    print(json.dumps(results, indent=2, ensure_ascii=False))
+    if args.json:
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+    else:
+        _print_setup_summary(results)
     return 0
 
 

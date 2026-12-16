@@ -31,7 +31,7 @@ harnkit setup /percorso/progetto --profile enterprise \
 
 **Sicurezza su repository già esistenti:**
 - I file `.md` già presenti in `docs/` **non vengono mai sovrascritti** (`setup` aggiunge solo i template mancanti).
-- Prima di toccare `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` o `.kiro/`, crea un backup preventivo in `.ai-kit-backup/`.
+- Prima di toccare `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` o migrare file legacy in `.harnkit/`, crea un backup preventivo in `.harnkit/backup/`.
 - Configura `.mcp.json` e `.vscode/mcp.json` per **`team-memory-mcp`** (supporto **MCP `2024-11-05`** + **MCP 2.0 `2026-07-28` Livello 1** stateless).
 
 ---
@@ -67,16 +67,16 @@ harnkit setup /percorso/progetto --profile enterprise \
 ## 3. Ciclo di Sessione (`INIZIO SESSIONE` / `FINE SESSIONE` & Caveman `🦴`)
 
 - **`INIZIO SESSIONE` / `SESSION START`**:
-  1. Controlla versione HARNKIT (TTL 12h) e segnala eventuali update.
-  2. Legge `ltm/runtime/last-recall.md` e `active-context.json` (contesto locale veloce).
+  1. Controlla versione HARNKIT (TTL 12h; attivo anche al 1° turno di ogni chat) e segnala eventuali update.
+  2. Legge `.harnkit/ltm/runtime/last-recall.md` e `active-context.json` (contesto locale veloce).
   3. Legge `docs/README.md` e i file `docs/` pertinenti.
   4. Se `team-memory` è attivo, scarica gli aggiornamenti condivisi (`team_recall`) ed esegue `doc-merge --shared` per segnalare subito modifiche dei colleghi o conflitti.
   5. Attiva tutte le regole operative (backup pre-edit, zero script inline, `🦴` Caveman `full`).
 
 - **`FINE SESSIONE` / `SESSION END`**:
-  1. Mostra un **unico riepilogo pre-classificato `[LOCAL]` vs `[SHARED]`** dei concetti appresi e chiede **una sola conferma**.
-  2. Aggiorna `ltm/` (locale), `docs/` / `team-memory` (shared, via `harnkit promote` o MCP), esegue `harnkit doc-merge` se più autori hanno toccato le stesse sezioni.
-  3. Verifica script temporanei in `tmp/` e backup >7 giorni (`--check-old --retention-days 7`).
+  1. Salva subito `[LOCAL]` in `.harnkit/ltm/` (`checkpoint` + `regenerate`).
+  2. Mostra un **unico riepilogo `[SHARED]`** (incluso eventuale `git commit/push` di `docs/`) per conferma in blocco, aggiorna `docs/` / `team-memory` ed esegue `harnkit doc-merge` se più autori hanno toccato le stesse sezioni.
+  3. Verifica script temporanei in `.harnkit/tmp/` e backup >7 giorni (`--check-old --retention-days 7`).
 
 ---
 

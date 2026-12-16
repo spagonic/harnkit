@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -413,8 +414,45 @@ def backup_skills(skills_root: Path) -> str | None:
     return str(dest_base)
 
 
+def _spinner(label: str):
+    try:
+        from ui_progress import ProgressSpinner  # noqa: WPS433
+
+        return ProgressSpinner(label)
+    except Exception:
+        from contextlib import nullcontext
+
+        class _Noop:
+            def update(self, _lbl: str) -> None:
+                pass
+
+            def set_progress(self, _cur: int, _tot: int, _lbl: str | None = None) -> None:
+                pass
+
+            def finish(self, _msg: str = "") -> None:
+                pass
+
+            def __enter__(self) -> "_Noop":
+                return self
+
+            def __exit__(self, *_: Any) -> None:
+                pass
+
+        return _Noop()
+
+
+def _pbar(cur: int, total: int) -> str:
+    try:
+        from ui_progress import progress_bar  # noqa: WPS433
+
+        return progress_bar(cur, total)
+    except Exception:
+        return f"[{cur}/{total}]"
+
+
 def apply_update(skills_root: Path, zip_url: str, remote_version: str, remote_sha: str, token: str = "") -> dict[str, Any]:
-    raw_zip = http_get_bytes(zip_url, token=token, timeout=45)
+    with _spinner(f"Downloading HARNKIT v{remote_version}..."):
+        raw_zip = http_get_bytes(zip_url, token=token, timeout=45)
     with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
         bad = zf.testzip()
         if bad is not None:
@@ -544,9 +582,15 @@ def upgrade_projects(
     setup_py = skill_dir / "scripts" / "ai_kit_setup.py"
     check_py = skill_dir / "scripts" / "check_install.py"
     results: list[dict[str, Any]] = []
-    for proj in targets:
+    total = len(targets)
+    for idx, proj in enumerate(targets, 1):
+        t0 = time.monotonic()
+        bar = _pbar(idx, total)
         ws = workspace_status(proj, global_ver)
         if not force and ws["status"] == "up-to-date":
+            if sys.stderr.isatty():
+                sys.stderr.write(f"[SKIP] {bar} {proj.name} (up-to-date)\n")
+                sys.stderr.flush()
             results.append({
                 "project": str(proj),
                 "mode": "skipped_up_to_date",
@@ -559,7 +603,8 @@ def upgrade_projects(
         needs_wizard = ws["requires_wizard"]
         if wizard_mode == "interactive" or (wizard_mode == "auto" and needs_wizard and sys.stdin.isatty()):
             s_proc = subprocess.run([sys.executable, str(setup_py), str(proj), "-i"], check=False)
-            c_proc = subprocess.run([sys.executable, str(check_py), "--skills-root", str(skills_root), "--project", str(proj), "--strict"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            with _spinner(f"{bar} Verifying {proj.name}..."):
+                c_proc = subprocess.run([sys.executable, str(check_py), "--skills-root", str(skills_root), "--project", str(proj), "--strict"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
             results.append({
                 "project": str(proj),
                 "mode": "interactive",
@@ -578,9 +623,16 @@ def upgrade_projects(
                 "pending_notes": ws["pending_notes"],
             })
             continue
-        s_proc = subprocess.run([sys.executable, str(setup_py), str(proj), "--yes"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-        pol_res = sync_org_policy(proj, token=token) if sync_policy else {"synced": False, "reason": "disabled"}
-        c_proc = subprocess.run([sys.executable, str(check_py), "--skills-root", str(skills_root), "--project", str(proj), "--strict"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        with _spinner(f"Updating {proj.name}...") as sp:
+            sp.set_progress(idx, total, f"Updating {proj.name}...")
+            s_proc = subprocess.run([sys.executable, str(setup_py), str(proj), "--yes"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            pol_res = sync_org_policy(proj, token=token) if sync_policy else {"synced": False, "reason": "disabled"}
+            sp.set_progress(idx, total, f"Verifying {proj.name}...")
+            c_proc = subprocess.run([sys.executable, str(check_py), "--skills-root", str(skills_root), "--project", str(proj), "--strict"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            elapsed = time.monotonic() - t0
+            pct = int(round((idx / total) * 100)) if total else 100
+            tag = "OK" if (s_proc.returncode == 0 and c_proc.returncode == 0) else "FAIL"
+            sp.finish(f"[{tag}] {bar} {pct:3d}% {proj.name} ({elapsed:.1f}s)")
         results.append({
             "project": str(proj),
             "mode": "non-interactive",
@@ -590,6 +642,53 @@ def upgrade_projects(
             "policy_sync": pol_res,
         })
     return results
+
+
+def _print_status_summary(payload: dict[str, Any]) -> None:
+    local_v = payload.get("local_version") or "not-installed"
+    remote_v = payload.get("remote_version") or "unknown"
+    upd = bool(payload.get("update_available"))
+    print(f"HARNKIT Global: v{local_v}  (Remote: v{remote_v} — {'UPDATE AVAILABLE' if upd else 'up to date'})")
+    ws_single = payload.get("workspace")
+    workspaces = payload.get("workspaces") or ([ws_single] if isinstance(ws_single, dict) else [])
+    if workspaces:
+        print(f"\nWorkspaces ({len(workspaces)}):")
+        for w in workspaces:
+            proj = Path(str(w.get("project", ""))).name or w.get("project", "")
+            wv = w.get("workspace_version") or "uninitialized"
+            st = w.get("status", "unknown")
+            tag = "OK" if st == "up-to-date" else "OUTDATED"
+            print(f"  [{tag:<8}] {proj:<24} local=v{wv:<7} global=v{w.get('global_version', local_v)}  ({st})")
+    pruned = payload.get("pruned_projects") or []
+    if pruned:
+        print(f"\nPruned missing projects from registry: {len(pruned)}")
+
+
+def _print_update_summary(payload: dict[str, Any]) -> None:
+    chk = payload.get("check") or {}
+    applied = payload.get("applied")
+    if applied:
+        print(f"[OK] Global skills updated: v{applied.get('previous_version')} -> v{applied.get('new_version')}")
+    else:
+        print(f"[OK] Global skills up to date: v{chk.get('local_version')}")
+    upgraded = payload.get("upgraded_projects") or []
+    if upgraded:
+        ok_n = sum(1 for u in upgraded if u.get("setup_ok") and u.get("strict_check_ok"))
+        skip_n = sum(1 for u in upgraded if u.get("mode") == "skipped_up_to_date")
+        fail_n = len(upgraded) - ok_n
+        print(f"\nWorkspaces ({len(upgraded)} total: {ok_n} ok, {skip_n} skipped, {fail_n} failed):")
+        for u in upgraded:
+            name = Path(str(u.get("project", ""))).name or u.get("project", "")
+            mode = u.get("mode", "")
+            if mode == "skipped_up_to_date":
+                print(f"  [SKIP] {name:<24} up-to-date")
+            elif u.get("setup_ok") and u.get("strict_check_ok"):
+                print(f"  [OK  ] {name:<24} synced & verified")
+            else:
+                print(f"  [FAIL] {name:<24} setup_ok={u.get('setup_ok')} check_ok={u.get('strict_check_ok')}")
+    pruned = payload.get("pruned_projects") or []
+    if pruned:
+        print(f"\nPruned missing projects: {len(pruned)}")
 
 
 def main() -> int:
@@ -611,6 +710,7 @@ def main() -> int:
     parser.add_argument("--all", dest="all_projects", action="store_true", help="Include all projects in global registry (~/.harnkit-projects.json), auto-pruning deleted ones")
     parser.add_argument("--force", action="store_true", help="Re-run setup/check even on projects already up-to-date")
     parser.add_argument("--sync-policy", action="store_true", help="Sync ai-kit.policy.json from configured policy_url")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON instead of human-friendly summary")
     args = parser.parse_args()
     if args.target and args.project is None:
         args.project = Path(args.target)
@@ -653,11 +753,17 @@ def main() -> int:
         if args.all_projects:
             payload_status["registry_file"] = str(_registry_path())
             payload_status["pruned_projects"] = pruned
-        print(json.dumps(payload_status, indent=2))
+        if args.json:
+            print(json.dumps(payload_status, indent=2))
+        else:
+            _print_status_summary(payload_status)
         return 0
 
     if not args.apply:
-        print(json.dumps(info, indent=2))
+        if args.json:
+            print(json.dumps(info, indent=2))
+        else:
+            _print_status_summary(info)
         return 0
 
     applied = None
@@ -684,10 +790,16 @@ def main() -> int:
     if applied is None and not has_project_scope:
         if args.sync_policy and args.project:
             pol = sync_org_policy(args.project, token=args.token)
-            print(json.dumps({"status": "policy_synced", "policy_sync": pol, **info}, indent=2))
+            if args.json:
+                print(json.dumps({"status": "policy_synced", "policy_sync": pol, **info}, indent=2))
+            else:
+                print(f"[{'OK' if pol.get('synced') else 'FAIL'}] Policy sync: {pol.get('path') or pol.get('error') or pol.get('reason')}")
             return 0 if pol.get("synced") else 1
         res = {"status": "up_to_date", **info}
-        print(json.dumps(res, indent=2))
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            _print_status_summary(info)
         return 0
 
     upgraded = upgrade_projects(
@@ -711,7 +823,10 @@ def main() -> int:
     if args.project is not None:
         ws_after = workspace_status(args.project, effective_global_ver)
         out_payload["workspace_after"] = ws_after
-    print(json.dumps(out_payload, indent=2))
+    if args.json:
+        print(json.dumps(out_payload, indent=2))
+    else:
+        _print_update_summary(out_payload)
     return 0
 
 

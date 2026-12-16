@@ -31,7 +31,7 @@ harnkit setup /path/to/repo --profile enterprise \
 
 **Existing repository safety:**
 - Existing `docs/*.md` files are **never overwritten** (`setup` only adds missing structured templates).
-- Creates a pre-edit backup in `.ai-kit-backup/` before updating `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, or `.kiro/`.
+- Creates a pre-edit backup in `.harnkit/backup/` before updating `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, or migrating legacy root files into `.harnkit/`.
 - Configures `.mcp.json` and `.vscode/mcp.json` for **`team-memory-mcp`** (**MCP `2024-11-05`** + **MCP 2.0 `2026-07-28` Level 1** stateless support).
 
 ---
@@ -67,16 +67,16 @@ harnkit setup /path/to/repo --profile enterprise \
 ## 3. Session Loop (`SESSION START` / `SESSION END` & Caveman `🦴`)
 
 - **`SESSION START` / `INIZIO SESSIONE`**:
-  1. Checks HARNKIT version (12h TTL) and offers updates if available.
-  2. Reads `ltm/runtime/last-recall.md` and `active-context.json`.
+  1. Checks HARNKIT version (12h TTL; also runs on 1st turn of normal chats) and offers updates if available.
+  2. Reads `.harnkit/ltm/runtime/last-recall.md` and `active-context.json`.
   3. Reads `docs/README.md` and relevant `docs/` files.
   4. If `team-memory` is configured, pulls live shared updates (`team_recall`) and runs `doc-merge --shared` to surface colleague changes or conflicts.
   5. Activates operational rules (`always fix`, external backups, no inline scripts, `🦴` Caveman `full`).
 
 - **`SESSION END` / `FINE SESSIONE`**:
-  1. Presents a single pre-classified `[LOCAL]` vs `[SHARED]` list for **one-shot confirmation**.
-  2. Updates `ltm/` (local) and `docs/` / `team-memory` (shared via `harnkit promote` or MCP), running `harnkit doc-merge` if sections overlap.
-  3. Reviews `tmp/` scripts and checks backups older than 7 days (`--check-old --retention-days 7`).
+  1. Auto-saves `[LOCAL]` `.harnkit/ltm/` checkpoint + `regenerate`.
+  2. Presents a single `[SHARED]` summary for **one-shot confirmation** (including optional `git commit/push` of `docs/`), updating `docs/` / `team-memory` and running `harnkit doc-merge` if sections overlap.
+  3. Reviews `.harnkit/tmp/` scripts and checks backups older than 7 days (`--check-old --retention-days 7`).
 
 ---
 

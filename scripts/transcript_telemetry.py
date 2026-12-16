@@ -332,6 +332,40 @@ def collect_telemetry(home_dir: Path | None = None, days: int = DEFAULT_DAYS) ->
     }
 
 
+def _fmt_tok(n: int) -> str:
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K"
+    return str(n)
+
+
+def _ansi_colors() -> dict[str, str]:
+    use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR", "").strip()
+    if use_color and os.name == "nt":
+        try:
+            import ctypes  # noqa: WPS433
+
+            h = ctypes.windll.kernel32.GetStdHandle(-11)
+            mode = ctypes.c_uint32()
+            if ctypes.windll.kernel32.GetConsoleMode(h, ctypes.byref(mode)):
+                ctypes.windll.kernel32.SetConsoleMode(h, mode.value | 0x0004)
+        except Exception:
+            pass
+    if not use_color:
+        return {"bold": "", "dim": "", "cyan": "", "green": "", "yellow": "", "red": "", "magenta": "", "reset": ""}
+    return {
+        "bold": "\033[1m",
+        "dim": "\033[2m",
+        "cyan": "\033[36m",
+        "green": "\033[32m",
+        "yellow": "\033[33m",
+        "red": "\033[31m",
+        "magenta": "\033[35m",
+        "reset": "\033[0m",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AI-KIT Real Transcript Telemetry (read-only)")
     parser.add_argument("--home", default="", help="Override user home directory")
@@ -345,25 +379,47 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
 
+    c = _ansi_colors()
     t = data["totals"]
+    err_col = c["red"] if t["errors"] else c["green"]
+    hit = t.get("cache_hit_pct")
+    hit_col = c["green"] if (hit is not None and hit >= 80) else (c["yellow"] if hit else c["dim"])
+
     print(
-        f"[TELEMETRY] window={data['window_days']}d | sessions={t['sessions']} "
-        f"tool_calls={t['tool_calls']} errors={t['errors']} | "
-        f"in={t['input_tokens']} out={t['output_tokens']} cache_read={t['cache_read_tokens']} ({t['cache_hit_pct']}% hit)"
+        f"{c['bold']}{c['cyan']}HARNKIT Telemetry{c['reset']} {c['dim']}({data['window_days']}d window){c['reset']}\n"
+        f"  Sessions: {c['bold']}{t['sessions']}{c['reset']}  |  "
+        f"Tool calls: {c['bold']}{t['tool_calls']}{c['reset']}  |  "
+        f"Errors: {err_col}{t['errors']}{c['reset']}\n"
+        f"  Tokens  : in={c['bold']}{_fmt_tok(t['input_tokens'])}{c['reset']}  "
+        f"out={c['bold']}{_fmt_tok(t['output_tokens'])}{c['reset']}  "
+        f"cache={hit_col}{_fmt_tok(t['cache_read_tokens'])} ({hit}% hit){c['reset']}\n"
     )
+    print(f"  {c['dim']}{'Harness':<13} {'Sess':>4} {'Calls':>6} {'In':>8} {'Out':>8} {'Cache':>8} {'Hit':>7}  Top Skills{c['reset']}")
+    print(f"  {c['dim']}{'-' * 76}{c['reset']}")
     for p in data["providers"]:
         if p["sessions"] > 0 or p["tool_calls"] > 0:
+            sk_items = sorted(p["skills"].items(), key=lambda kv: -kv[1])[:4]
+            sk_str = ", ".join(f"{k}:{v}" for k, v in sk_items) if sk_items else "-"
             if p.get("tokens_reported"):
-                hit_s = f" ({p['cache_hit_pct']}% hit)" if p.get("cache_hit_pct") is not None else ""
-                tok_s = f"in={p['input_tokens']} out={p['output_tokens']} cache_read={p['cache_read_tokens']}{hit_s}"
+                p_hit = p.get("cache_hit_pct")
+                hit_s = f"{p_hit:.1f}%" if p_hit is not None else "-"
+                p_col = c["green"] if (p_hit is not None and p_hit >= 80) else (c["yellow"] if p_hit else c["dim"])
+                print(
+                    f"  {c['cyan']}{p['provider']:<13}{c['reset']} "
+                    f"{p['sessions']:>4} {p['tool_calls']:>6} "
+                    f"{_fmt_tok(p['input_tokens']):>8} {_fmt_tok(p['output_tokens']):>8} "
+                    f"{_fmt_tok(p['cache_read_tokens']):>8} {p_col}{hit_s:>7}{c['reset']}  {c['dim']}{sk_str}{c['reset']}"
+                )
             else:
-                tok_s = "tokens=not_logged_locally"
-            print(
-                f"  - {p['provider']:<12} sessions={p['sessions']} calls={p['tool_calls']} "
-                f"{tok_s} skills={p['skills']}"
-            )
+                print(
+                    f"  {c['cyan']}{p['provider']:<13}{c['reset']} "
+                    f"{p['sessions']:>4} {p['tool_calls']:>6} "
+                    f"{'n/a':>8} {'n/a':>8} {'n/a':>8} {'-':>7}  {c['dim']}{sk_str}{c['reset']}"
+                )
     if data["skills"]:
-        print(f"  [SKILLS] {data['skills']}")
+        top_sk = sorted(data["skills"].items(), key=lambda kv: -kv[1])
+        sk_line = ", ".join(f"{c['magenta']}{k}{c['reset']}={v}" for k, v in top_sk)
+        print(f"\n  {c['bold']}Skills:{c['reset']} {sk_line}")
     return 0
 
 

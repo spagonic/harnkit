@@ -47,34 +47,25 @@ Download `harnkit.zip` from [GitHub Releases](https://github.com/spagonic/harnki
 
 ---
 
-## Step 3 — Install Skills Globally (`~/.agents/skills/`)
+## Step 3 — Install Skills & Global `harnkit` CLI
 
+If you used **Option 0 (1-Line Installer)**, skills and `harnkit` CLI are already installed.
+
+If you used **Option 1 (`git clone`)** or **Option 2 (`harnkit.zip`)**, run a single command from the extracted/cloned folder:
 - **Windows (PowerShell)**:
   ```powershell
-  New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-  Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
-  Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
-  Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
+  python .\harnkit\scripts\ai_kit.py install-cli
   ```
 - **Linux / macOS**:
   ```bash
-  mkdir -p "$HOME/.agents/skills"
-  cp -r ./harnkit "$HOME/.agents/skills/harnkit"
-  cp -r ./caveman ./team-memory-mcp "$HOME/.agents/skills/"
+  python3 ./harnkit/scripts/ai_kit.py install-cli
   ```
+This automatically copies `harnkit`, `caveman`, and `team-memory-mcp` into `~/.agents/skills/`, adds `~/.agents/bin` to Windows User `PATH` (or `~/.local/bin` in your shell profile), and installs `harnkit` + `ai-kit` shims.
 
-### Install Global `harnkit` Terminal Command & Verify *(also installs `ai-kit` compatibility alias)*
-
-- **Windows (PowerShell)**:
-  ```powershell
-  python "$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit.py" install-cli
-  harnkit doctor
-  ```
-- **Linux / macOS**:
-  ```bash
-  python3 "$HOME/.agents/skills/harnkit/scripts/ai_kit.py" install-cli
-  harnkit doctor
-  ```
+Restart your terminal and verify:
+```bash
+harnkit doctor
+```
 
 ---
 
@@ -90,19 +81,22 @@ harnkit setup /path/to/project --yes --profile enterprise
 
 During the interactive wizard you can configure:
 - Target harnesses (`antigravity`, `claude`, `copilot`, `codex`, `cursor`)
-- `docs/` enterprise templates & `ltm/` local memory
+- `docs/` enterprise templates & `.harnkit/ltm/` local memory
 - Caveman Mode (`lite` / `full` / `ultra`)
 - `team-memory-mcp` (shared Git repo/branch + optional `--team-gh-user` multi-account auth)
-- Pre-edit backup location (`global` in `~/.ai-kit-backups/` or `local` in `.ai-kit-backup/`)
+- Pre-edit backup location (`global` in `~/.ai-kit-backups/` or `local` in `.harnkit/backup/`)
 
 ---
 
 ## Step 5 — Updates (Global & Workspaces)
 
 ```bash
-# Check global vs workspace versions (read-only):
-harnkit version --scan-dir ~/projects   # Windows: C:\temp
+# List all registered projects and versions (read-only):
+harnkit projects
 
-# Update global skills + all workspaces:
-harnkit update --scan-dir ~/projects
+# Update global skills + all registered workspaces (with live % progress):
+harnkit update --all --force
+
+# Or scan a parent folder for projects and register them:
+harnkit update --scan-dir ~/projects   # Windows: C:\temp
 ```

@@ -30,15 +30,15 @@ harnkit version
 harnkit setup /percorso/progetto --profile enterprise
 ```
 - **Nessuna sovrascrittura:** i file `.md` già presenti in `docs/` restano intatti; aggiunge solo i template mancanti.
-- **Backup preventivo** in `.ai-kit-backup/` prima di modificare `AGENTS.md`, `CLAUDE.md` o `.github/copilot-instructions.md`.
+- **Backup preventivo** in `.harnkit/backup/` prima di modificare `AGENTS.md`, `CLAUDE.md` o `.github/copilot-instructions.md` (migrazione sicura in `.harnkit/`).
 - **Allineamento cross-harness:** Antigravity, Claude Code, Copilot, Codex, Kiro e Cursor condividono le stesse regole.
 
 ---
 
 ## 3. Ciclo di Sessione & Risparmio Token (`INIZIO SESSIONE` / `FINE SESSIONE`)
 
-- **`INIZIO SESSIONE` / `SESSION START`**: controlla versione HARNKIT (TTL 12h), legge `ltm/runtime/last-recall.md` e `docs/`, scarica aggiornamenti live `team-memory` (`team_recall`) ed esegue `doc-merge --shared` per segnalare novità/conflitti dei colleghi.
-- **`FINE SESSIONE` / `SESSION END`**: mostra una lista unica pre-classificata `[LOCAL]` vs `[SHARED]` per conferma in blocco, aggiorna `docs/` / `team-memory`, salva checkpoint LTM + `regenerate`, pulisce `tmp/` e verifica backup >7 giorni.
+- **`INIZIO SESSIONE` / `SESSION START`**: controlla versione HARNKIT (TTL 12h; attivo anche al 1° turno di ogni chat), legge `.harnkit/ltm/runtime/last-recall.md` e `docs/`, scarica aggiornamenti live `team-memory` (`team_recall`) ed esegue `doc-merge --shared` per segnalare novità/conflitti dei colleghi.
+- **`FINE SESSIONE` / `SESSION END`**: salva subito `[LOCAL]` in LTM (`checkpoint` + `regenerate`), chiede conferma unica per `[SHARED]` (`docs/` + eventuale `git commit/push`), pulisce `.harnkit/tmp/` e verifica backup >7 giorni.
 - **Caveman Mode (`🦴`)**: elimina prosa superflua mantenendo esatti path, simboli, errori e codice.
 
 ---

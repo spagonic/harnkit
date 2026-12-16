@@ -39,30 +39,20 @@ Guida passo-passo e storyboard completo: [docs/tutorials/enterprise-demo.it.md](
      cd harnkit
      ```
    - **Da ZIP**: estrai `dist/harnkit.zip` in una cartella (es. `C:\temp\harnkit-dist`) ed entra in quella cartella (`cd C:\temp\harnkit-dist`).
-2. **Installa le skill globali (`harnkit` + `caveman` + `team-memory-mcp`)** *(esegui dalla cartella `harnkit` appena aperta)*:
+2. **Installa skill globali + comando CLI `harnkit`** *(esegui dalla cartella `harnkit` appena aperta)*:
    - **Windows (PowerShell)**:
      ```powershell
-     New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-     Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
-     Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
-     Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
+     python .\harnkit\scripts\ai_kit.py install-cli
      ```
    - **Linux / macOS**:
      ```bash
-     mkdir -p ~/.agents/skills
-     cp -r ./harnkit ~/.agents/skills/harnkit
-     cp -r ./caveman ~/.agents/skills/caveman
-     cp -r ./team-memory-mcp ~/.agents/skills/team-memory-mcp
+     python3 ./harnkit/scripts/ai_kit.py install-cli
      ```
-3. **Verifica che tutto sia installato correttamente**:
-   - **Windows (PowerShell)**:
-     ```powershell
-     python "$env:USERPROFILE\.agents\skills\harnkit\scripts\check_install.py" --with-mcp
-     ```
-   - **Linux / macOS**:
-     ```bash
-     python "$HOME/.agents/skills/harnkit/scripts/check_install.py" --with-mcp
-     ```
+   `install-cli` copia automaticamente `harnkit`, `caveman` e `team-memory-mcp` in `~/.agents/skills/`, aggiunge `~/.agents/bin` al `PATH` utente Windows (o `~/.local/bin` su POSIX) e installa i comandi `harnkit` / `ai-kit`.
+3. **Riavvia il terminale e verifica**:
+   ```bash
+   harnkit doctor
+   ```
 
 Per tutti i dettagli (inclusa l'installazione locale a un singolo progetto), vedi [INSTALL.md](INSTALL.md).
 
@@ -70,27 +60,39 @@ Per tutti i dettagli (inclusa l'installazione locale a un singolo progetto), ved
 
 ## 2. Applicazione a un progetto nuovo o esistente
 
-1. **Esegui il wizard interattivo** sul progetto target (salva le scelte in `.ai-kit.json`, supporta `--yes`, `--dry-run` e `--team-git-url` per rollout aziendali):
-   - **Windows (PowerShell)**:
-     ```powershell
-     python "$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit_setup.py" "<PERCORSO_PROGETTO>"
-     ```
-   - **Linux / macOS**:
-     ```bash
-     python "$HOME/.agents/skills/harnkit/scripts/ai_kit_setup.py" "<PERCORSO_PROGETTO>"
-     ```
+1. **Esegui il wizard interattivo** sul progetto target (salva le scelte in `.harnkit/config.json`, migra automaticamente eventuali file legacy in `.harnkit/` lasciando intatta `docs/` di progetto; supporta `--yes`, `--dry-run`, `--json` e `--team-git-url`):
+   ```bash
+   harnkit setup "<PERCORSO_PROGETTO>"
+   harnkit setup "<PERCORSO_PROGETTO>" --yes --profile enterprise
+   ```
    > **Esempi rapidi per i prompt del wizard**:
    > - **Autore**: tuo nome/handle (es. `mrossi`, oppure `Invio` per default OS).
-   > - **`team-memory-mcp` (punto 7)**: rispondi **`N`** se lavori da solo (bastano `ltm/` + `docs/`). Rispondi **`s`** solo per team live: inserisci l'URL del repo memoria (es. `https://github.com/org/progetto-memory.git`), branch (`main` su repo dedicato, `team-memory` se stesso repo del codice), sottocartella **vuota** (`Invio`), path `server.py` **default** (`Invio`). Vedi [INSTALL.md](INSTALL.md) per la tabella completa dei campi.
+   > - **`team-memory-mcp` (punto 7)**: rispondi **`N`** se lavori da solo (bastano `.harnkit/ltm/` + `docs/`). Rispondi **`s`** solo per team live: inserisci l'URL del repo memoria (es. `https://github.com/org/progetto-memory.git`), branch (`main` su repo dedicato, `team-memory` se stesso repo del codice), sottocartella **vuota** (`Invio`), path `server.py` **default** (`Invio`). Vedi [INSTALL.md](INSTALL.md) per la tabella completa dei campi.
 2. **Verifica conformità & anti-divergenza (`--strict`)**:
-   - **Windows (PowerShell)**:
-     ```powershell
-     python "$env:USERPROFILE\.agents\skills\harnkit\scripts\check_install.py" --project "<PERCORSO_PROGETTO>" --strict
-     ```
-   - **Linux / macOS**:
-     ```bash
-     python "$HOME/.agents/skills/harnkit/scripts/check_install.py" --project "<PERCORSO_PROGETTO>" --strict
-     ```
+   ```bash
+   harnkit doctor --project "<PERCORSO_PROGETTO>"
+   ```
+
+### Esempi reali di chiamate & output CLI (human-friendly di default, `--json` per CI)
+
+```text
+$ harnkit projects
+HARNKIT Global: v1.2.5  (Remote: v1.2.5 — up to date)
+
+Workspaces (2):
+  [OK      ] api-service              local=v1.2.5   global=v1.2.5  (up-to-date)
+  [OUTDATED] web-portal               local=v1.2.3   global=v1.2.5  (outdated-safe)
+
+$ harnkit update --all
+[OK] Global skills up to date: v1.2.5
+[SKIP] [########--------] 1/2 api-service (up-to-date)
+[OK  ] [################] 2/2 100% web-portal (1.8s)
+
+Workspaces (2 total: 2 ok, 1 skipped, 0 failed):
+  [SKIP] api-service              up-to-date
+  [OK  ] web-portal               synced & verified
+```
+*(Passa `--json` a `version`, `projects`, `update`, `setup` o `doctor` per output JSON strutturato.)*
 3. *(Opzionale per team live)* Configura `team-memory-mcp/server.py` nel tuo client MCP puntando `TEAM_MEMORY_GIT_URL` al repository Git condiviso del team (vedi [team-memory-mcp/README.md](team-memory-mcp/README.md)).
 
 ---

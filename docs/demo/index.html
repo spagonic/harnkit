@@ -220,11 +220,11 @@ harnkit prereqs
       <div class="term"><span class="cmd">harnkit setup /percorso/progetto --profile enterprise \
   --team-git-url "https://github.com/org/team-memory.git" \
   --team-branch main --team-subdir docs</span>
-<span class="ok">[BACKUP] .ai-kit-backup/20261215-103000 (12 files)</span>
+<span class="ok">[BACKUP] .harnkit/backup/20261215-103000 (12 files)</span>
 <span class="ok">[DOCS]   added missing templates (existing .md untouched)</span>
-<span class="ok">[LTM]    initialized ltm/store/*.jsonl &amp; ltm/runtime/last-recall.md</span>
+<span class="ok">[LTM]    initialized .harnkit/ltm/store/*.jsonl &amp; .harnkit/ltm/runtime/last-recall.md</span>
 <span class="ok">[MCP]    configured .mcp.json &amp; .vscode/mcp.json (team-memory-mcp)</span>
-<span class="ok">[POLICY] ai-kit.policy.json provisioned</span></div>`
+<span class="ok">[POLICY] .harnkit/policy.json provisioned</span></div>`
   },
   {
     it: "4. Sync Multi-Harness & Provenienza",
@@ -370,11 +370,11 @@ harnkit prereqs
       <div class="kicker">scripts/test_report.py · harnkit update</div>
       <h1>${L==='it'?'Verifica continua e upgrade sicuro da AI-KIT':'Continuous Verification &amp; Safe AI-KIT Upgrade'}</h1>
       <div class="grid">
-        <div class="card"><h3>Report Automatico (15/15 PASS)</h3><p>Esegue <code>verify_ai_kit.py</code>, <code>ltm selftest</code>, <code>MCP selftest</code> e 15 test E2E/unit salvando <code>ltm/reports/test-report-latest.md</code> + CI Summary.</p></div>
-        <div class="card"><h3>Upgrade da AI-KIT &lt; 1.1.0</h3><p><code>harnkit update --scan-dir ~/projects</code> aggiorna skill e repository locali mostrando il banner di migrazione da AI-KIT.</p></div>
+        <div class="card"><h3>Report Automatico (17/17 PASS)</h3><p>Esegue <code>verify_ai_kit.py</code>, <code>ltm selftest</code>, <code>MCP selftest</code> e 17 test E2E/unit salvando <code>ltm/reports/test-report-latest.md</code> + CI Summary.</p></div>
+        <div class="card"><h3>Upgrade &amp; Migrazione .harnkit/</h3><p><code>harnkit update --all</code> aggiorna skill e migra i workspace in <code>.harnkit/</code> con barra avanzamento <code>%</code> live.</p></div>
       </div>
       <div class="term"><span class="cmd">python scripts/test_report.py</span>
-<span class="ok"># Overall Verdict: PASS (15/15 PASS) -&gt; ltm/reports/test-report-latest.md</span></div>`
+<span class="ok"># Overall Verdict: PASS (17/17 PASS) -&gt; ltm/reports/test-report-latest.md</span></div>`
   }
 ];
 

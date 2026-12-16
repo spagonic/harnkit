@@ -141,7 +141,7 @@ def check_legacy_migration_e2e(root: Path) -> None:
 
         no_log_env = {**os.environ, "AI_KIT_LOG_DISABLE": "1"}
         mig_proc = subprocess.run(
-            [sys.executable, str(setup_script), str(proj), "--yes"],
+            [sys.executable, str(setup_script), str(proj), "--yes", "--json"],
             capture_output=True,
             text=True,
             env=no_log_env,

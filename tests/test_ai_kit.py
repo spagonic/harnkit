@@ -49,7 +49,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn('"valid": true', r1.stdout.lower())
+            self.assertIn("valid=true", r1.stdout.lower())
 
             agents = (proj / "AGENTS.md").read_text(encoding="utf-8")
             self.assertIn("# Custom Header", agents)
@@ -282,7 +282,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             try:
                 base_url = f"http://127.0.0.1:{port}"
                 chk = subprocess.run(
-                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--check"],
+                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--check", "--json"],
                     capture_output=True,
                     text=True,
                     check=True,
@@ -292,7 +292,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 self.assertEqual(chk_data["remote_version"], "9.9.0")
 
                 app = subprocess.run(
-                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--apply"],
+                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--apply", "--json"],
                     capture_output=True,
                     text=True,
                     check=True,
@@ -309,7 +309,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 (ws_old / ".ai-kit.json").write_text(json.dumps({"ai_kit_version": "0.9.0"}), encoding="utf-8")
 
                 st = subprocess.run(
-                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--status", "--scan-dir", str(ws_dir)],
+                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--status", "--scan-dir", str(ws_dir), "--json"],
                     capture_output=True, text=True, check=True,
                 )
                 st_data = json.loads(st.stdout)
@@ -318,7 +318,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 self.assertTrue(st_data["workspaces"][0]["requires_wizard"])
 
                 auto_app = subprocess.run(
-                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--apply", "--scan-dir", str(ws_dir), "--wizard-mode", "auto"],
+                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--apply", "--scan-dir", str(ws_dir), "--wizard-mode", "auto", "--json"],
                     capture_output=True, text=True, check=True,
                 )
                 auto_data = json.loads(auto_app.stdout)
@@ -327,7 +327,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 # Single --project upgrade (positional target) when global is already updated
                 proj_app = subprocess.run(
-                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--apply", str(ws_old)],
+                    [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--apply", "--json", str(ws_old)],
                     capture_output=True, text=True, check=True,
                 )
                 proj_data = json.loads(proj_app.stdout)
@@ -346,7 +346,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 ws_same.mkdir()
                 (ws_same / ".ai-kit.json").write_text(json.dumps({"ai_kit_version": "0.9.0"}), encoding="utf-8")
                 single_app = subprocess.run(
-                    [sys.executable, str(self_update), "--skills-root", str(skills_2), "--base-url", base_url, "--apply", "--project", str(ws_same)],
+                    [sys.executable, str(self_update), "--skills-root", str(skills_2), "--base-url", base_url, "--apply", "--project", str(ws_same), "--json"],
                     capture_output=True, text=True, check=True,
                 )
                 single_data = json.loads(single_app.stdout)
@@ -512,7 +512,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
             # Verify `ai-kit version` is read-only and `ai-kit update` applies updates
             ver_res = subprocess.run(
-                [sys.executable, str(ai_kit_py), "--project", str(proj), "version", "--ttl-hours", "24"],
+                [sys.executable, str(ai_kit_py), "--project", str(proj), "version", "--ttl-hours", "24", "--json"],
                 capture_output=True, text=True, check=True,
             )
             ver_data = json.loads(ver_res.stdout)
@@ -1291,7 +1291,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 # 3. `projects` / `--status --all` lists proj_a (outdated) and auto-prunes proj_b
                 st = subprocess.run(
-                    [sys.executable, str(ai_kit_py), "projects", "--skills-root", str(skills_root), "--base-url", base_url],
+                    [sys.executable, str(ai_kit_py), "projects", "--skills-root", str(skills_root), "--base-url", base_url, "--json"],
                     cwd=str(base), env=env, capture_output=True, text=True, check=True,
                 )
                 st_json = json.loads(st.stdout)
@@ -1303,7 +1303,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 # 4. `update --all` upgrades proj_a from non-project cwd
                 up = subprocess.run(
-                    [sys.executable, str(self_upd_py), "--apply", "--all", "--skills-root", str(skills_root), "--base-url", base_url],
+                    [sys.executable, str(self_upd_py), "--apply", "--all", "--skills-root", str(skills_root), "--base-url", base_url, "--json"],
                     cwd=str(base), env=env, capture_output=True, text=True, check=True,
                 )
                 up_json = json.loads(up.stdout)

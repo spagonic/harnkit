@@ -6,10 +6,10 @@ A **zero-dependency** (Python 3.10+ stdlib-only), cross-OS (**Windows / Linux**,
 
 > **CI Verification:** Automated tests run on **Windows** and **Linux** (`ubuntu-latest`, `windows-latest`). **macOS** is not tested in CI due to runner environment availability.
 
-1. **Personal Local Long-Term Memory (LTM)** persistent across sessions (`ltm/`).
+1. **Personal Local Long-Term Memory (LTM)** persistent across sessions (`.harnkit/ltm/`).
 2. **Structured Enterprise Documentation** shared in Git (`docs/`), with a single consistent schema for the whole team.
 3. **Live Team Sharing on Git** via [`team-memory-mcp`](team-memory-mcp/README.md) (dedicated repo or branch, multi-account `gh` support).
-4. **Enterprise Security & Operations**: Secret/PII Guard (`secret_guard.py`), Org Policy (`ai-kit.policy.json`), Backup Manager Web UI (`backup_web.py`), and Caveman token-saving mode.
+4. **Enterprise Security & Operations**: Secret/PII Guard (`secret_guard.py`), Org Policy (`.harnkit/policy.json`), Backup Manager Web UI (`backup_web.py`), and Caveman token-saving mode — all isolated inside `.harnkit/` to avoid collisions with project files.
 
 ### Quick Demo (Walkthrough)
 
@@ -33,41 +33,14 @@ Step-by-step tutorial & video storyboard: [docs/tutorials/enterprise-demo.md](do
   irm https://raw.githubusercontent.com/spagonic/harnkit/main/install.ps1 | iex
   ```
 
-### Manual Setup
+### Manual Setup (from Git Clone)
 
-1. **Download HARNKIT** — clone this repo or download `harnkit.zip` from [GitHub Releases](https://github.com/spagonic/harnkit/releases):
-   ```bash
-   git clone https://github.com/spagonic/harnkit.git
-   cd harnkit
-   ```
-2. **Check prerequisites**:
-   ```bash
-   python3 ./harnkit/scripts/prereq_check.py   # Windows: python .\harnkit\scripts\prereq_check.py
-   ```
-3. **Install skills globally (`~/.agents/skills/`)**:
-   - **Windows (PowerShell)**:
-     ```powershell
-     New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills" | Out-Null
-     Copy-Item -Recurse -Force ".\harnkit" "$env:USERPROFILE\.agents\skills\harnkit"
-     Copy-Item -Recurse -Force ".\caveman" "$env:USERPROFILE\.agents\skills\caveman"
-     Copy-Item -Recurse -Force ".\team-memory-mcp" "$env:USERPROFILE\.agents\skills\team-memory-mcp"
-     ```
-   - **Linux / macOS**:
-     ```bash
-     mkdir -p "$HOME/.agents/skills"
-     cp -r ./harnkit ./caveman ./team-memory-mcp "$HOME/.agents/skills/"
-     ```
-4. **Install global `harnkit` terminal command (`install-cli`) & verify** *(also installs `ai-kit` compatibility alias)*:
-   - **Windows (PowerShell)**:
-     ```powershell
-     python "$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit.py" install-cli
-     harnkit doctor
-     ```
-   - **Linux / macOS**:
-     ```bash
-     python3 "$HOME/.agents/skills/harnkit/scripts/ai_kit.py" install-cli
-     harnkit doctor
-     ```
+```bash
+git clone https://github.com/spagonic/harnkit.git
+cd harnkit
+python3 ./harnkit/scripts/ai_kit.py install-cli   # Windows: python .\harnkit\scripts\ai_kit.py install-cli
+```
+`install-cli` automatically copies `harnkit`, `caveman`, and `team-memory-mcp` into `~/.agents/skills/`, adds `~/.agents/bin` to Windows User `PATH` (or `~/.local/bin` on POSIX), and registers the `harnkit` command (`ai-kit` alias included). Restart your terminal and run `harnkit doctor`.
 
 Full step-by-step guide: [INSTALL.md](INSTALL.md) ([Italiano](INSTALL.it.md)).
 
@@ -76,7 +49,7 @@ Full step-by-step guide: [INSTALL.md](INSTALL.md) ([Italiano](INSTALL.it.md)).
 ## 2. Enable HARNKIT in Any Project
 
 ```bash
-# Interactive wizard (persists choices in .ai-kit.json):
+# Interactive wizard (persists choices in .harnkit/config.json; auto-migrates legacy root files):
 harnkit setup /path/to/project
 
 # Non-interactive enterprise profile:
@@ -85,6 +58,36 @@ harnkit setup /path/to/project --yes --profile enterprise
 # Verify strict compliance + policy + secret scan:
 harnkit ci-check --project /path/to/project
 ```
+
+### Example CLI Calls & Output (Human-Friendly by Default, `--json` for CI)
+
+```text
+$ harnkit projects
+HARNKIT Global: v1.2.5  (Remote: v1.2.5 — up to date)
+
+Workspaces (2):
+  [OK      ] api-service              local=v1.2.5   global=v1.2.5  (up-to-date)
+  [OUTDATED] web-portal               local=v1.2.3   global=v1.2.5  (outdated-safe)
+
+$ harnkit update --all
+[OK] Global skills up to date: v1.2.5
+[SKIP] [########--------] 1/2 api-service (up-to-date)
+[OK  ] [################] 2/2 100% web-portal (1.8s)
+
+Workspaces (2 total: 2 ok, 1 skipped, 0 failed):
+  [SKIP] api-service              up-to-date
+  [OK  ] web-portal               synced & verified
+
+$ harnkit doctor
+[OK  ] python_version: 3.13.7 (need >= 3.10)
+[OK  ] git: git version 2.51.0.windows.1
+[OK  ] skill_ai_kit: C:\Users\carlo\.agents\skills\harnkit
+[OK  ] skill_caveman: C:\Users\carlo\.agents\skills\caveman\SKILL.md
+[OK  ] team_memory_mcp: selftest passed (6 tools)
+...
+Result: PASS (12/12 checks OK)
+```
+*(Pass `--json` to `version`, `projects`, `update`, `setup`, or `doctor` for machine-readable JSON.)*
 
 ---
 
@@ -120,9 +123,9 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 
 ## 4. Daily Workflows & Operational Rules
 
-- **Session Start (`"SESSION START"` / `"INIZIO SESSIONE"`)**: checks HARNKIT version (12h TTL), reads `ltm/runtime/` and `docs/`, recalls live `team-memory` (if enabled), activates operational rules, and summarizes active context.
-- **Session End (`"SESSION END"` / `"FINE SESSIONE"`)**: updates `docs/`, saves LTM checkpoint + `regenerate`, promotes or cleans `tmp/` scripts, and checks backups older than 7 days (`--check-old --retention-days 7`).
-- **Core Rules in `AGENTS.md`**: fix verified issues directly; external backup (`scripts/backup.py`, `global` or `local` via `.ai-kit.json`) before edits; no inline scripts (engineered scripts in `tmp/`); no `commit`/`push`/`release`/`bump` without explicit authorization; Caveman Mode (`full`).
+- **Session Start (`"SESSION START"` / `"INIZIO SESSIONE"`)**: checks HARNKIT version (12h TTL; also runs on 1st turn of normal chats), reads `.harnkit/ltm/runtime/` and `docs/`, recalls live `team-memory` (if enabled), activates operational rules, and summarizes active context.
+- **Session End (`"SESSION END"` / `"FINE SESSIONE"`)**: auto-saves `[LOCAL]` LTM checkpoint + `regenerate`, asks one-shot confirmation for `[SHARED]` `docs/` + optional `git commit/push`, promotes or cleans `.harnkit/tmp/` scripts, and checks backups older than 7 days (`--check-old --retention-days 7`).
+- **Core Rules in `AGENTS.md`**: fix verified issues directly; external backup (`.harnkit/scripts/backup.py`, `global` or `local` via `.harnkit/config.json`) before edits; no inline scripts (engineered scripts in `.harnkit/tmp/`); no `commit`/`push`/`release`/`bump` without explicit authorization; Caveman Mode (`full`).
 
 ---
 
@@ -137,7 +140,8 @@ harnkit/
 │   │   ├── ai_kit_setup.py                   # Idempotent setup & migration wizard
 │   │   ├── check_install.py                  # Prerequisites, policy, secret scan & project check
 │   │   ├── prereq_check.py                   # OS prerequisites checker & install guide
-│   │   └── self_update.py                    # Dual-version GitHub updater
+│   │   ├── self_update.py                    # Dual-version GitHub updater + progress bar
+│   │   └── ui_progress.py                    # TTY-safe stderr spinner & percentage progress bar
 │   └── resources/
 │       ├── backup.py                         # Cross-OS backup tool (global/local)
 │       ├── backup_web.py                     # Backup Search & Purge Web UI
