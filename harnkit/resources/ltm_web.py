@@ -388,8 +388,15 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return items
 
 
+def _ltm_dir(project_root: Path) -> Path:
+    hk_ltm = project_root / ".harnkit" / "ltm"
+    if (hk_ltm / "bin" / "ltm.py").is_file() or hk_ltm.is_dir():
+        return hk_ltm
+    return project_root / "ltm"
+
+
 def run_ltm(project_root: Path, *args: str) -> dict[str, Any]:
-    ltm_py = project_root / "ltm" / "bin" / "ltm.py"
+    ltm_py = _ltm_dir(project_root) / "bin" / "ltm.py"
     proc = subprocess.run(
         [sys.executable, str(ltm_py), *args],
         cwd=str(project_root),
@@ -411,8 +418,9 @@ def run_ltm(project_root: Path, *args: str) -> dict[str, Any]:
 
 
 def collect_state(project_root: Path) -> dict[str, Any]:
-    store = project_root / "ltm" / "store"
-    runtime = project_root / "ltm" / "runtime"
+    ltm_root = _ltm_dir(project_root)
+    store = ltm_root / "store"
+    runtime = ltm_root / "runtime"
     harm = run_ltm(project_root, "harmonize", "--dry-run")
     health = run_ltm(project_root, "health")
     last_recall = (runtime / "last-recall.md").read_text(encoding="utf-8", errors="replace") if (runtime / "last-recall.md").is_file() else ""
@@ -505,6 +513,8 @@ def resolve_project(explicit: str) -> Path:
         return Path(explicit).expanduser().resolve()
     here = Path(__file__).resolve()
     if here.parent.name == "bin" and here.parent.parent.name == "ltm":
+        if here.parent.parent.parent.name == ".harnkit":
+            return here.parent.parent.parent.parent.resolve()
         return here.parent.parent.parent.resolve()
     return Path.cwd().resolve()
 
@@ -519,8 +529,8 @@ def main() -> int:
     args = parser.parse_args()
 
     project_root = resolve_project(args.project)
-    if not (project_root / "ltm" / "bin" / "ltm.py").is_file():
-        print(f"Error: ltm/bin/ltm.py not found in {project_root}", file=sys.stderr)
+    if not (_ltm_dir(project_root) / "bin" / "ltm.py").is_file():
+        print(f"Error: .harnkit/ltm/bin/ltm.py (or ltm/bin/ltm.py) not found in {project_root}", file=sys.stderr)
         return 1
 
     if args.export_html.strip():

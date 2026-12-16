@@ -479,7 +479,9 @@ def promote_ltm_to_shared(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Promote a local LTM checkpoint entry into shared docs/ with secret & conflict checks."""
-    ckpt_file = project_dir / "ltm" / "store" / "checkpoints.jsonl"
+    ckpt_file = project_dir / ".harnkit" / "ltm" / "store" / "checkpoints.jsonl"
+    if not ckpt_file.is_file():
+        ckpt_file = project_dir / "ltm" / "store" / "checkpoints.jsonl"
     if not ckpt_file.is_file():
         return {"ok": False, "error": f"Missing {ckpt_file}"}
 

@@ -72,28 +72,30 @@ def check_setup_e2e(root: Path) -> None:
         agents = (proj / "AGENTS.md").read_text(encoding="utf-8")
         gitignore = (proj / ".gitignore").read_text(encoding="utf-8")
         required_checks = [
-            ((proj / "scripts" / "backup.py").exists(), "missing scripts/backup.py"),
+            ((proj / ".harnkit" / "config.json").is_file(), "missing .harnkit/config.json"),
+            ((proj / ".harnkit" / "scripts" / "backup.py").exists(), "missing .harnkit/scripts/backup.py"),
+            (not (proj / "scripts" / "backup.py").exists(), "unexpected root scripts/backup.py"),
             (any(m in agents for m in ("Always fix verified issues", "Correggi sempre i problemi rilevati")), "missing always-fix rule"),
-            ("scripts/backup.py" in agents, "missing backup rule"),
+            (".harnkit/scripts/backup.py" in agents, "missing backup rule"),
             (any(m in agents for m in ("Never use inline scripts", "Mai scripting inline")), "missing no-inline-scripting rule"),
             (any(m in agents for m in ("SESSION START", "INIZIO SESSIONE")), "missing SESSION START / INIZIO SESSIONE keyword"),
             (any(m in agents for m in ("SESSION END", "FINE SESSIONE")), "missing SESSION END / FINE SESSIONE keyword"),
             ("--retention-days 7" in agents, "missing 7-day retention check"),
-            ("tmp/" in gitignore, "missing tmp/ in .gitignore"),
+            (".harnkit/tmp/" in gitignore, "missing .harnkit/tmp/ in .gitignore"),
         ]
         for ok, msg in required_checks:
             if not ok:
                 raise AssertionError(msg)
         check_script = root / "harnkit" / "scripts" / "check_install.py"
         subprocess.run(
-            [sys.executable, str(check_script), "--skills-root", str(root), "--project", str(proj)],
+            [sys.executable, str(check_script), "--skills-root", str(root), "--project", str(proj), "--strict"],
             capture_output=True,
             text=True,
             env=no_log_env,
             check=True,
         )
         subprocess.run(
-            [sys.executable, str(proj / "ltm" / "bin" / "ltm.py"), "harmonize", "--dry-run"],
+            [sys.executable, str(proj / ".harnkit" / "ltm" / "bin" / "ltm.py"), "harmonize", "--dry-run"],
             capture_output=True,
             text=True,
             cwd=str(proj),
@@ -102,7 +104,7 @@ def check_setup_e2e(root: Path) -> None:
         )
         export_html = Path(tmp) / "snapshot.html"
         subprocess.run(
-            [sys.executable, str(proj / "ltm" / "bin" / "ltm_web.py"), "--export-html", str(export_html)],
+            [sys.executable, str(proj / ".harnkit" / "ltm" / "bin" / "ltm_web.py"), "--export-html", str(export_html)],
             capture_output=True,
             text=True,
             cwd=str(proj),
@@ -111,6 +113,57 @@ def check_setup_e2e(root: Path) -> None:
         )
         if not export_html.is_file() or "AI-KIT LTM Explorer" not in export_html.read_text(encoding="utf-8"):
             raise AssertionError("ltm_web.py --export-html failed")
+
+
+def check_legacy_migration_e2e(root: Path) -> None:
+    setup_script = root / "harnkit" / "scripts" / "ai_kit_setup.py"
+    check_script = root / "harnkit" / "scripts" / "check_install.py"
+    with tempfile.TemporaryDirectory(prefix="harnkit-mig-") as tmp:
+        proj = Path(tmp) / "legacy-project"
+        proj.mkdir()
+        (proj / ".ai-kit.json").write_text('{"project_name": "legacy-project", "ai_kit_version": "1.1.5"}\n', encoding="utf-8")
+        (proj / "ai-kit.policy.json").write_text('{"require_backup": true, "required_docs": ["README.md"]}\n', encoding="utf-8")
+        (proj / "ltm" / "store").mkdir(parents=True)
+        (proj / "ltm" / "config.json").write_text('{"created_by": "ltm-power"}\n', encoding="utf-8")
+        (proj / "ltm" / "store" / "checkpoints.jsonl").write_text('{"id": "chk_000001", "summary": "keep me"}\n', encoding="utf-8")
+        (proj / "scripts").mkdir()
+        (proj / "scripts" / "backup.py").write_text("# legacy\n", encoding="utf-8")
+        (proj / "scripts" / "user_custom.py").write_text("# user script\n", encoding="utf-8")
+        (proj / ".ai-kit-backup" / "20260101-000000").mkdir(parents=True)
+        (proj / ".ai-kit-backup" / "20260101-000000" / "note.txt").write_text("old-bk\n", encoding="utf-8")
+        (proj / ".gitignore").write_text("# --- ltm-power ---\nltm/store/*.jsonl\ntmp/\n# --- /ltm-power ---\n", encoding="utf-8")
+
+        no_log_env = {**os.environ, "AI_KIT_LOG_DISABLE": "1"}
+        subprocess.run(
+            [sys.executable, str(setup_script), str(proj), "--yes"],
+            capture_output=True,
+            text=True,
+            env=no_log_env,
+            check=True,
+        )
+        checks = [
+            ((proj / ".harnkit" / "config.json").is_file(), "migration: missing .harnkit/config.json"),
+            ((proj / ".harnkit" / "policy.json").is_file(), "migration: missing .harnkit/policy.json"),
+            ("keep me" in (proj / ".harnkit" / "ltm" / "store" / "checkpoints.jsonl").read_text(encoding="utf-8"), "migration: lost checkpoint"),
+            ((proj / ".harnkit" / "scripts" / "backup.py").is_file(), "migration: missing .harnkit/scripts/backup.py"),
+            ((proj / ".harnkit" / "backup" / "20260101-000000" / "note.txt").is_file(), "migration: lost old backup"),
+            ((proj / "scripts" / "user_custom.py").is_file(), "migration: clobbered user scripts/user_custom.py"),
+            (not (proj / ".ai-kit.json").exists(), "migration: legacy .ai-kit.json still present"),
+            (not (proj / "ai-kit.policy.json").exists(), "migration: legacy ai-kit.policy.json still present"),
+            (not (proj / "ltm").exists(), "migration: legacy ltm/ still present"),
+            (not (proj / ".ai-kit-backup").exists(), "migration: legacy .ai-kit-backup/ still present"),
+            (not (proj / "scripts" / "backup.py").exists(), "migration: legacy scripts/backup.py still present"),
+        ]
+        for ok, msg in checks:
+            if not ok:
+                raise AssertionError(msg)
+        subprocess.run(
+            [sys.executable, str(check_script), "--skills-root", str(root), "--project", str(proj), "--strict", "--policy"],
+            capture_output=True,
+            text=True,
+            env=no_log_env,
+            check=True,
+        )
 
 
 def main() -> int:
@@ -127,7 +180,8 @@ def main() -> int:
     check_syntax(root)
     zip_count = check_zip_parity(root)
     check_setup_e2e(root)
-    print(f"[OK] syntax=pass zip_files={zip_count} zip_parity=pass setup_e2e=pass")
+    check_legacy_migration_e2e(root)
+    print(f"[OK] syntax=pass zip_files={zip_count} zip_parity=pass setup_e2e=pass legacy_migration_e2e=pass")
     return 0
 
 

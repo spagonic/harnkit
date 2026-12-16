@@ -90,13 +90,14 @@ def detect_lang(override: str = "auto", project: Path | None = None) -> str:
         return "it"
     if env_lang.startswith("en"):
         return "en"
-    if project and (project / ".ai-kit.json").is_file():
-        try:
-            cfg_lang = str(json.loads((project / ".ai-kit.json").read_text(encoding="utf-8")).get("language", "")).strip().lower()
-            if cfg_lang in ("en", "it"):
-                return cfg_lang
-        except Exception:
-            pass
+    for cfg_cand in (project / ".harnkit" / "config.json", project / ".ai-kit.json") if project else ():
+        if cfg_cand.is_file():
+            try:
+                cfg_lang = str(json.loads(cfg_cand.read_text(encoding="utf-8")).get("language", "")).strip().lower()
+                if cfg_lang in ("en", "it"):
+                    return cfg_lang
+            except Exception:
+                pass
     for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
         if os.environ.get(var, "").lower().startswith("it"):
             return "it"
@@ -282,9 +283,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(prereq_py), "--lang", lang, *rest], cwd=proj, lang=lang)
 
     if cmd == "local-doc":
-        ltm_web = proj / "ltm" / "bin" / "ltm_web.py"
+        ltm_web = proj / ".harnkit" / "ltm" / "bin" / "ltm_web.py"
         if not ltm_web.is_file():
-            print(f"[ERR] {ltm_web} non trovato. Esegui prima `/ai-kit setup`.", file=sys.stderr)
+            ltm_web = proj / "ltm" / "bin" / "ltm_web.py"
+        if not ltm_web.is_file():
+            print(f"[ERR] {proj / '.harnkit' / 'ltm' / 'bin' / 'ltm_web.py'} non trovato. Esegui prima `/harnkit setup`.", file=sys.stderr)
             return 1
         lw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
         return _run([sys.executable, str(ltm_web), *lw_args], cwd=proj, lang=lang)
@@ -329,12 +332,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(self_update), *cmd_args], cwd=proj, lang=lang)
 
     if cmd == "backup":
-        bk_py = proj / "scripts" / "backup.py"
-        if not bk_py.is_file():
-            bk_py = RESOURCES_DIR / "backup.py"
-        bk_web = proj / "scripts" / "backup_web.py"
-        if not bk_web.is_file():
-            bk_web = RESOURCES_DIR / "backup_web.py"
+        bk_py = next((p for p in (proj / ".harnkit" / "scripts" / "backup.py", proj / "scripts" / "backup.py", RESOURCES_DIR / "backup.py") if p.is_file()), RESOURCES_DIR / "backup.py")
+        bk_web = next((p for p in (proj / ".harnkit" / "scripts" / "backup_web.py", proj / "scripts" / "backup_web.py", RESOURCES_DIR / "backup_web.py") if p.is_file()), RESOURCES_DIR / "backup_web.py")
 
         no_web = "--no-web" in rest
         web_args = [a for a in rest if a != "--no-web"]
@@ -395,9 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(check_py), "--project", str(proj), "--strict", "--policy", "--scan-secrets", *rest], cwd=proj, lang=lang)
 
     if cmd == "secret-scan":
-        sg_py = proj / "scripts" / "secret_guard.py"
-        if not sg_py.is_file():
-            sg_py = RESOURCES_DIR / "secret_guard.py"
+        sg_py = next((p for p in (proj / ".harnkit" / "scripts" / "secret_guard.py", proj / "scripts" / "secret_guard.py", RESOURCES_DIR / "secret_guard.py") if p.is_file()), RESOURCES_DIR / "secret_guard.py")
         return _run([sys.executable, str(sg_py), *rest], cwd=proj, lang=lang)
 
     if cmd == "digest":
@@ -405,16 +402,12 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(team_web), "--project", str(proj), "--digest", *rest], cwd=proj, lang=lang)
 
     if cmd == "doc-merge":
-        dm_py = proj / "scripts" / "doc_merge.py"
-        if not dm_py.is_file():
-            dm_py = RESOURCES_DIR / "doc_merge.py"
+        dm_py = next((p for p in (proj / ".harnkit" / "scripts" / "doc_merge.py", proj / "scripts" / "doc_merge.py", RESOURCES_DIR / "doc_merge.py") if p.is_file()), RESOURCES_DIR / "doc_merge.py")
         dm_args = list(rest) if "--project" in rest else ["--project", str(proj), *rest]
         return _run([sys.executable, str(dm_py), *dm_args], cwd=proj, lang=lang)
 
     if cmd == "promote":
-        dm_py = proj / "scripts" / "doc_merge.py"
-        if not dm_py.is_file():
-            dm_py = RESOURCES_DIR / "doc_merge.py"
+        dm_py = next((p for p in (proj / ".harnkit" / "scripts" / "doc_merge.py", proj / "scripts" / "doc_merge.py", RESOURCES_DIR / "doc_merge.py") if p.is_file()), RESOURCES_DIR / "doc_merge.py")
         pm_args = ["--promote", *(list(rest) if "--project" in rest else ["--project", str(proj), *rest])]
         return _run([sys.executable, str(dm_py), *pm_args], cwd=proj, lang=lang)
 
@@ -425,29 +418,25 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "telemetry":
         if "--web" in rest:
-            obs_web = proj / "scripts" / "observability_web.py"
-            if not obs_web.is_file():
-                obs_web = RESOURCES_DIR / "observability_web.py"
+            obs_web = next((p for p in (proj / ".harnkit" / "scripts" / "observability_web.py", proj / "scripts" / "observability_web.py", RESOURCES_DIR / "observability_web.py") if p.is_file()), RESOURCES_DIR / "observability_web.py")
             w_args = [a for a in rest if a != "--web"]
             if "--lang" not in w_args:
                 w_args = ["--lang", lang, *w_args]
             return _run([sys.executable, str(obs_web), *w_args], cwd=proj, lang=lang)
-        tel_py = proj / "scripts" / "transcript_telemetry.py"
-        if not tel_py.is_file():
-            tel_py = RESOURCES_DIR / "transcript_telemetry.py"
+        tel_py = next((p for p in (proj / ".harnkit" / "scripts" / "transcript_telemetry.py", proj / "scripts" / "transcript_telemetry.py", RESOURCES_DIR / "transcript_telemetry.py") if p.is_file()), RESOURCES_DIR / "transcript_telemetry.py")
         return _run([sys.executable, str(tel_py), *rest], cwd=proj, lang=lang)
 
     if cmd == "ltm":
-        ltm_py = proj / "ltm" / "bin" / "ltm.py"
+        ltm_py = proj / ".harnkit" / "ltm" / "bin" / "ltm.py"
         if not ltm_py.is_file():
-            print(f"[ERR] {ltm_py} non trovato. Esegui prima `/ai-kit setup`.", file=sys.stderr)
+            ltm_py = proj / "ltm" / "bin" / "ltm.py"
+        if not ltm_py.is_file():
+            print(f"[ERR] {proj / '.harnkit' / 'ltm' / 'bin' / 'ltm.py'} non trovato. Esegui prima `/harnkit setup`.", file=sys.stderr)
             return 1
         return _run([sys.executable, str(ltm_py), *rest], cwd=proj, lang=lang)
 
     if cmd == "mcp-probe":
-        probe_py = proj / "scripts" / "mcp_probe.py"
-        if not probe_py.is_file():
-            probe_py = RESOURCES_DIR / "mcp_probe.py"
+        probe_py = next((p for p in (proj / ".harnkit" / "scripts" / "mcp_probe.py", proj / "scripts" / "mcp_probe.py", RESOURCES_DIR / "mcp_probe.py") if p.is_file()), RESOURCES_DIR / "mcp_probe.py")
         probe_args = list(rest)
         cfg_file: Path | None = None
         if "--config" not in probe_args:

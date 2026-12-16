@@ -160,9 +160,17 @@ def pending_upgrades(from_version: str | None, to_version: str) -> dict[str, Any
     }
 
 
+def _find_project_cfg(project: Path) -> Path | None:
+    for rel in (".harnkit/config.json", ".ai-kit.json"):
+        p = project / rel
+        if p.is_file():
+            return p
+    return None
+
+
 def read_workspace_version(project: Path) -> str | None:
-    cfg_path = project / ".ai-kit.json"
-    if cfg_path.is_file():
+    cfg_path = _find_project_cfg(project)
+    if cfg_path:
         try:
             data = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
             ver = data.get("ai_kit_version")
@@ -243,7 +251,7 @@ def load_project_registry() -> tuple[list[Path], list[str]]:
         key = str(resolved)
         if key in seen:
             continue
-        if resolved.is_dir() and (resolved / ".ai-kit.json").is_file():
+        if resolved.is_dir() and _find_project_cfg(resolved) is not None:
             seen.add(key)
             valid.append(resolved)
         else:
@@ -254,14 +262,14 @@ def load_project_registry() -> tuple[list[Path], list[str]]:
 
 
 def register_project(project: Path | None) -> bool:
-    """Record a project in ~/.harnkit-projects.json if it has .ai-kit.json."""
+    """Record a project in ~/.harnkit-projects.json if it has .harnkit/config.json or .ai-kit.json."""
     if project is None:
         return False
     try:
         resolved = project.expanduser().resolve()
     except Exception:
         return False
-    if not (resolved.is_dir() and (resolved / ".ai-kit.json").is_file()):
+    if not (resolved.is_dir() and _find_project_cfg(resolved) is not None):
         return False
     valid, _ = load_project_registry()
     if resolved not in valid:
@@ -289,10 +297,10 @@ def discover_projects(
                 targets.append(rp)
     if scan_dir and scan_dir.expanduser().is_dir():
         resolved_scan = scan_dir.expanduser().resolve()
-        if (resolved_scan / ".ai-kit.json").is_file() and resolved_scan not in targets:
+        if _find_project_cfg(resolved_scan) is not None and resolved_scan not in targets:
             targets.append(resolved_scan)
         for child in sorted(resolved_scan.iterdir(), key=lambda x: x.name.lower()):
-            if child.is_dir() and (child / ".ai-kit.json").is_file() and child not in targets:
+            if child.is_dir() and _find_project_cfg(child) is not None and child not in targets:
                 targets.append(child)
     return targets
 
@@ -488,8 +496,8 @@ def sync_org_policy(project: Path, policy_url: str = "", token: str = "") -> dic
     """Fetch and atomically update ai-kit.policy.json from an HTTPS org policy URL."""
     url = policy_url.strip()
     if not url:
-        cfg_file = project / ".ai-kit.json"
-        if cfg_file.is_file():
+        cfg_file = _find_project_cfg(project)
+        if cfg_file:
             try:
                 url = str(json.loads(cfg_file.read_text(encoding="utf-8")).get("policy_url", "")).strip()
             except Exception:

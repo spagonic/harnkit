@@ -40,6 +40,11 @@ EXCLUDED_REL_PREFIXES = (
     "ltm/runtime",
     "ltm/reports",
     "ltm/snapshots",
+    ".harnkit/backup",
+    ".harnkit/tmp",
+    ".harnkit/ltm/runtime",
+    ".harnkit/ltm/reports",
+    ".harnkit/ltm/snapshots",
 )
 
 
@@ -47,8 +52,11 @@ def resolve_project_root(path_arg: str) -> Path:
     if path_arg.strip():
         return Path(path_arg).expanduser().resolve()
     script_dir = Path(__file__).resolve().parent
-    if script_dir.name == "scripts" and script_dir.parent.is_dir():
-        return script_dir.parent.resolve()
+    if script_dir.name == "scripts":
+        if script_dir.parent.name == ".harnkit" and script_dir.parent.parent.is_dir():
+            return script_dir.parent.parent.resolve()
+        if script_dir.parent.is_dir():
+            return script_dir.parent.resolve()
     return Path.cwd().resolve()
 
 
@@ -57,15 +65,16 @@ def short_hash(text: str) -> str:
 
 
 def _read_backup_location(project_root: Path) -> str:
-    cfg_path = project_root / ".ai-kit.json"
-    if cfg_path.is_file():
-        try:
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            loc = str(data.get("backup_location", "global")).strip().lower()
-            if loc in ("global", "local"):
-                return loc
-        except (OSError, json.JSONDecodeError):
-            pass
+    for rel in (".harnkit/config.json", ".ai-kit.json"):
+        cfg_path = project_root / rel
+        if cfg_path.is_file():
+            try:
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                loc = str(data.get("backup_location", "global")).strip().lower()
+                if loc in ("global", "local"):
+                    return loc
+            except (OSError, json.JSONDecodeError):
+                pass
     return "global"
 
 
@@ -75,6 +84,8 @@ def get_backup_container(project_root: Path, custom_root: str) -> Path:
         safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", project_root.name)
         return base / f"{safe_name}-{short_hash(str(project_root))}"
     if _read_backup_location(project_root) == "local":
+        if (project_root / ".harnkit").is_dir():
+            return project_root / ".harnkit" / "backup"
         return project_root / ".ai-kit-backup"
     base = Path.home() / ".ai-kit-backups"
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", project_root.name)

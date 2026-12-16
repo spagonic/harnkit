@@ -30,8 +30,10 @@ _BLOCK_RE = re.compile(
 
 PRE_COMMIT_BODY = """# --- AI-KIT:HOOKS:START ---
 AIKIT_PY=$(command -v python3 || command -v python || true)
-if [ -n "$AIKIT_PY" ] && [ -f "scripts/secret_guard.py" ]; then
-  "$AIKIT_PY" scripts/secret_guard.py --staged || exit 1
+AIKIT_SG=""
+if [ -f ".harnkit/scripts/secret_guard.py" ]; then AIKIT_SG=".harnkit/scripts/secret_guard.py"; elif [ -f "scripts/secret_guard.py" ]; then AIKIT_SG="scripts/secret_guard.py"; fi
+if [ -n "$AIKIT_PY" ] && [ -n "$AIKIT_SG" ]; then
+  "$AIKIT_PY" "$AIKIT_SG" --staged || exit 1
 fi
 # --- AI-KIT:HOOKS:END ---"""
 
@@ -40,7 +42,9 @@ AIKIT_PY=$(command -v python3 || command -v python || true)
 AIKIT_CHK="${HOME}/.agents/skills/harnkit/scripts/check_install.py"
 if [ ! -f "$AIKIT_CHK" ]; then AIKIT_CHK="${HOME}/.agents/skills/ai-kit/scripts/check_install.py"; fi
 if [ -n "$AIKIT_PY" ] && [ -f "$AIKIT_CHK" ]; then
-  if [ -f "ai-kit.policy.json" ]; then
+  if [ -f ".harnkit/policy.json" ]; then
+    "$AIKIT_PY" "$AIKIT_CHK" --project . --strict --policy .harnkit/policy.json --scan-secrets || exit 1
+  elif [ -f "ai-kit.policy.json" ]; then
     "$AIKIT_PY" "$AIKIT_CHK" --project . --strict --policy ai-kit.policy.json --scan-secrets || exit 1
   else
     "$AIKIT_PY" "$AIKIT_CHK" --project . --strict --scan-secrets || exit 1

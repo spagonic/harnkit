@@ -147,22 +147,27 @@ def collect_backups(
                     if sub.is_dir():
                         add_entry(sub, "global", proj_label, "")
 
+    def _has_local_bk(p: Path) -> bool:
+        return (p / ".harnkit" / "backup").is_dir() or (p / ".ai-kit-backup").is_dir()
+
     local_roots: list[Path] = []
-    if project_root and (project_root / ".ai-kit-backup").is_dir():
+    if project_root and _has_local_bk(project_root):
         local_roots.append(project_root)
     if scan_dir and scan_dir.is_dir():
-        if (scan_dir / ".ai-kit-backup").is_dir() and scan_dir.resolve() not in {p.resolve() for p in local_roots}:
+        if _has_local_bk(scan_dir) and scan_dir.resolve() not in {p.resolve() for p in local_roots}:
             local_roots.append(scan_dir)
         for child in sorted(scan_dir.iterdir(), key=lambda p: p.name.lower()):
-            if child.is_dir() and (child / ".ai-kit-backup").is_dir():
+            if child.is_dir() and _has_local_bk(child):
                 if child.resolve() not in {p.resolve() for p in local_roots}:
                     local_roots.append(child)
 
     for proj in local_roots:
-        bk_dir = proj / ".ai-kit-backup"
-        for sub in sorted(bk_dir.iterdir(), key=lambda p: p.name, reverse=True):
-            if sub.is_dir():
-                add_entry(sub, "local", proj.name, str(proj.resolve()))
+        for bk_dir in (proj / ".harnkit" / "backup", proj / ".ai-kit-backup"):
+            if not bk_dir.is_dir():
+                continue
+            for sub in sorted(bk_dir.iterdir(), key=lambda p: p.name, reverse=True):
+                if sub.is_dir():
+                    add_entry(sub, "local", proj.name, str(proj.resolve()))
 
     entries.sort(key=lambda e: e["created_at"], reverse=True)
     return entries, allowed

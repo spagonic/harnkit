@@ -172,6 +172,15 @@ def check_mcp(mcp_server: Path | None) -> list[dict[str, Any]]:
     return [check_item("team_memory_mcp", passed, detail)]
 
 
+def _hk_path(project: Path, new_rel: str, legacy_rel: str) -> Path:
+    """Return .harnkit/... path if present (or if .harnkit/ exists), else legacy root path."""
+    new_p = project / new_rel
+    if new_p.exists() or (project / ".harnkit").is_dir():
+        return new_p
+    leg_p = project / legacy_rel
+    return leg_p if leg_p.exists() else new_p
+
+
 def check_project(project: Path, skills_root: Path | None = None, strict: bool = False) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     if not project.is_dir():
@@ -182,7 +191,7 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         text = agents.read_text(encoding="utf-8", errors="replace")
         marker_groups = [
             ("Always fix verified issues", "Correggi sempre i problemi rilevati"),
-            ("scripts/backup.py",),
+            (".harnkit/scripts/backup.py", "scripts/backup.py"),
             ("Never use inline", "Mai scripting inline"),
             ("SESSION START", "INIZIO SESSIONE"),
             ("SESSION END", "FINE SESSIONE"),
@@ -198,7 +207,7 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
     else:
         results.append(check_item("project_AGENTS_md", False, f"missing {agents}"))
 
-    backup_py = project / "scripts" / "backup.py"
+    backup_py = _hk_path(project, ".harnkit/scripts/backup.py", "scripts/backup.py")
     results.append(
         check_item(
             "project_backup_py",
@@ -220,12 +229,14 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
     gitignore = project / ".gitignore"
     if gitignore.is_file():
         gi_text = gitignore.read_text(encoding="utf-8", errors="replace")
-        has_ltm = "ltm/store/*.jsonl" in gi_text and "tmp/" in gi_text
+        has_new = ".harnkit/ltm/store/*.jsonl" in gi_text and ".harnkit/tmp/" in gi_text
+        has_leg = "ltm/store/*.jsonl" in gi_text and "tmp/" in gi_text
+        has_ltm = has_new or (has_leg and not (project / ".harnkit").is_dir())
         results.append(
             check_item(
                 "project_gitignore",
                 has_ltm,
-                "ltm/ and tmp/ ignored" if has_ltm else "missing ltm/ or tmp/ ignore rules",
+                ".harnkit/ltm/ and .harnkit/tmp/ ignored" if has_new else ("ltm/ and tmp/ ignored" if has_ltm else "missing .harnkit/ltm/ or .harnkit/tmp/ ignore rules"),
             )
         )
     else:
@@ -240,9 +251,10 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         )
     )
 
-    ltm_py = project / "ltm" / "bin" / "ltm.py"
+    ltm_dir = _hk_path(project, ".harnkit/ltm", "ltm")
+    ltm_py = ltm_dir / "bin" / "ltm.py"
     if ltm_py.is_file():
-        if not (project / "ltm" / "store").is_dir() or not (project / "ltm" / "runtime").is_dir():
+        if not (ltm_dir / "store").is_dir() or not (ltm_dir / "runtime").is_dir():
             run_cmd([sys.executable, str(ltm_py), "repair"], cwd=project)
             run_cmd([sys.executable, str(ltm_py), "regenerate"], cwd=project)
         rc_h, out_h, err_h = run_cmd([sys.executable, str(ltm_py), "health"], cwd=project)
@@ -264,12 +276,13 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         res_dir = skills_root / "harnkit" / "resources"
         if not res_dir.is_dir():
             res_dir = skills_root / "ai-kit" / "resources"
+        prefix = ".harnkit/" if (project / ".harnkit").is_dir() else ""
         pairs = {
-            "ltm/bin/ltm.py": res_dir / "ltm.py",
-            "ltm/bin/ltm_web.py": res_dir / "ltm_web.py",
-            "scripts/backup.py": res_dir / "backup.py",
-            "scripts/backup_web.py": res_dir / "backup_web.py",
-            "scripts/secret_guard.py": res_dir / "secret_guard.py",
+            f"{prefix}ltm/bin/ltm.py": res_dir / "ltm.py",
+            f"{prefix}ltm/bin/ltm_web.py": res_dir / "ltm_web.py",
+            f"{prefix}scripts/backup.py": res_dir / "backup.py",
+            f"{prefix}scripts/backup_web.py": res_dir / "backup_web.py",
+            f"{prefix}scripts/secret_guard.py": res_dir / "secret_guard.py",
             "docs/ltm-operations.md": res_dir / "ltm-operations.md",
         }
         drifted = []
@@ -291,7 +304,7 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
             )
         )
 
-    ai_cfg_path = project / ".ai-kit.json"
+    ai_cfg_path = _hk_path(project, ".harnkit/config.json", ".ai-kit.json")
     if ai_cfg_path.is_file():
         try:
             ai_cfg = json.loads(ai_cfg_path.read_text(encoding="utf-8"))
@@ -329,12 +342,13 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
                     )
                 )
             if ai_cfg.get("team_memory_gh_user"):
-                helper_ok = (project / "scripts" / "git_credential_gh_user.py").is_file()
+                helper_p = _hk_path(project, ".harnkit/scripts/git_credential_gh_user.py", "scripts/git_credential_gh_user.py")
+                helper_ok = helper_p.is_file()
                 results.append(
                     check_item(
                         "project_git_credential_helper",
                         helper_ok,
-                        "scripts/git_credential_gh_user.py present" if helper_ok else "scripts/git_credential_gh_user.py missing (team_memory_gh_user set)",
+                        f"{helper_p.relative_to(project).as_posix()} present" if helper_ok else ".harnkit/scripts/git_credential_gh_user.py missing (team_memory_gh_user set)",
                     )
                 )
 
@@ -348,21 +362,22 @@ def check_policy_and_secrets(
     scan_secrets: bool = False,
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
-    policy_path = project / "ai-kit.policy.json"
+    policy_path = _hk_path(project, ".harnkit/policy.json", "ai-kit.policy.json")
     policy: dict[str, Any] = {}
     if use_policy and policy_path.is_file():
         try:
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            return [check_item("org_policy_parse", False, f"invalid ai-kit.policy.json: {exc}")]
+            return [check_item("org_policy_parse", False, f"invalid {policy_path.name}: {exc}")]
 
     if policy:
-        ai_cfg_path = project / ".ai-kit.json"
+        ai_cfg_path = _hk_path(project, ".harnkit/config.json", ".ai-kit.json")
         ai_cfg = json.loads(ai_cfg_path.read_text(encoding="utf-8")) if ai_cfg_path.is_file() else {}
         if policy.get("require_team_mcp"):
-            results.append(check_item("policy_team_mcp", bool(ai_cfg.get("enable_team_mcp")), "team-memory-mcp required by ai-kit.policy.json"))
+            results.append(check_item("policy_team_mcp", bool(ai_cfg.get("enable_team_mcp")), "team-memory-mcp required by policy"))
         if policy.get("require_backup"):
-            results.append(check_item("policy_backup_script", (project / "scripts" / "backup.py").is_file(), "scripts/backup.py required by ai-kit.policy.json"))
+            bk_ok = _hk_path(project, ".harnkit/scripts/backup.py", "scripts/backup.py").is_file()
+            results.append(check_item("policy_backup_script", bk_ok, ".harnkit/scripts/backup.py required by policy"))
         req_docs = policy.get("required_docs") or []
         if req_docs:
             missing_docs = [d for d in req_docs if not (project / "docs" / d).is_file()]
@@ -373,7 +388,7 @@ def check_policy_and_secrets(
         if not sg_path.is_file():
             sg_path = skills_root / "ai-kit" / "resources" / "secret_guard.py"
         if not sg_path.is_file():
-            sg_path = project / "scripts" / "secret_guard.py"
+            sg_path = _hk_path(project, ".harnkit/scripts/secret_guard.py", "scripts/secret_guard.py")
         if sg_path.is_file():
             targets = [str(project / t) for t in ("AGENTS.md", "docs", ".mcp.json", ".vscode/mcp.json") if (project / t).exists()]
             if targets:
@@ -418,21 +433,21 @@ def _fmt_bytes(n: int) -> str:
 
 def check_storage_telemetry(project: Path | None) -> dict[str, Any]:
     global_bk = Path.home() / ".ai-kit-backups"
-    local_bk = (project / ".ai-kit-backup") if project else None
-    bk_bytes = _dir_bytes(global_bk) + (_dir_bytes(local_bk) if local_bk and local_bk.is_dir() else 0)
+    local_bk_dirs = [d for d in ((project / ".harnkit" / "backup"), (project / ".ai-kit-backup")) if project and d.is_dir()]
+    bk_bytes = _dir_bytes(global_bk) + sum(_dir_bytes(d) for d in local_bk_dirs)
     bk_snapshots = 0
     if global_bk.is_dir():
         for d in global_bk.iterdir():
             if d.is_dir():
                 bk_snapshots += 1 if d.name.startswith("skills-") else sum(1 for s in d.iterdir() if s.is_dir())
-    if local_bk and local_bk.is_dir():
-        bk_snapshots += sum(1 for s in local_bk.iterdir() if s.is_dir())
+    for d in local_bk_dirs:
+        bk_snapshots += sum(1 for s in d.iterdir() if s.is_dir())
 
     env_log = os.environ.get("AI_KIT_LOG_FILE", "").strip()
     log_root = Path(env_log).expanduser().resolve() if env_log else (Path.home() / ".ai-kit-logs")
     logs_bytes = _dir_bytes(log_root)
 
-    ltm_dir = (project / "ltm") if project else None
+    ltm_dir = _hk_path(project, ".harnkit/ltm", "ltm") if project else None
     ltm_bytes = _dir_bytes(ltm_dir) if (ltm_dir and ltm_dir.is_dir()) else 0
 
     total = bk_bytes + logs_bytes + ltm_bytes

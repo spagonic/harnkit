@@ -66,14 +66,15 @@ def get_retention_days(project: Path | None = None) -> int:
         except ValueError:
             pass
     base = project or Path.cwd()
-    cfg_path = base / ".ai-kit.json"
-    if cfg_path.is_file():
-        try:
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and "log_retention_days" in data:
-                return max(0, int(data["log_retention_days"]))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            pass
+    for rel in (".harnkit/config.json", ".ai-kit.json"):
+        cfg_path = base / rel
+        if cfg_path.is_file():
+            try:
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and "log_retention_days" in data:
+                    return max(0, int(data["log_retention_days"]))
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                pass
     return DEFAULT_RETENTION_DAYS
 
 

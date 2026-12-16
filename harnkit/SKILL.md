@@ -13,18 +13,17 @@ This skill standardizes any project so it works identically across **Antigravity
 
 ## Target Structure
 
+- `.harnkit/`: Self-contained HARNKIT workspace folder (`config.json`, `policy.json`, `ltm/` local LTM, `scripts/` operational tools like `backup.py` & `secret_guard.py`, `backup/` local backups, `tmp/` gitignored scratch scripts) — prevents collisions with project directories (`scripts/`, `tmp/`).
 - `AGENTS.md`: Single source of truth for workspace rules, LTM recall/checkpoint/regenerate driver, `"INIZIO SESSIONE"` / `"FINE SESSIONE"` workflows, and `docs/` map.
 - `CLAUDE.md`: `@AGENTS.md` wrapper for Claude Code.
 - `.github/copilot-instructions.md`: Pointer to `AGENTS.md` for GitHub Copilot.
 - `docs/`: Enterprise documentation structure (`README.md`, `architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `ltm-operations.md`), plus migrated steering docs (without `.kiro` frontmatter) and `docs/specs/` (if specs existed).
-- `ltm/`: Standalone `stdlib-only` Python LTM (`ltm/bin/ltm.py`, Web UI `ltm/bin/ltm_web.py`, `mode: "agent-managed"` in `ltm/config.json`).
-- `scripts/backup.py`: Cross-platform external pre-edit backup script (stored outside Git in `~/.ai-kit-backups/<project>/`) with 7-day retention check (`--check-old`, `--prune`).
-- `.gitignore`: Includes `ltm/` local-private ignore block, `.ai-kit-backup/`, and `tmp/` (for temporary engineered scripts).
+- `.gitignore`: Includes `.harnkit/ltm/` local-private ignore block, `.harnkit/backup/`, and `.harnkit/tmp/` (for temporary engineered scripts).
 - No `.kiro/` directory.
 
 ## How to Apply to Any Project
 
-Run the interactive, re-runnable setup wizard (persists choices in `.ai-kit.json`):
+Run the interactive, re-runnable setup wizard (persists choices in `.harnkit/config.json`, auto-migrating legacy root `.ai-kit.json`, `ltm/`, `.ai-kit-backup/`, and HARNKIT-owned `scripts/`):
 
 ```bash
 # Interactive wizard (asks all questions, loads .ai-kit.json defaults on re-run):
@@ -40,15 +39,15 @@ python "$HOME/.agents/skills/harnkit/scripts/ai_kit_setup.py" "<PROJECT_PATH>" -
 *(On Windows PowerShell use `$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit_setup.py`.)*
 
 ### What the script does
-1. Creates a pre-migration backup in `.ai-kit-backup/<YYYYMMDD-HHMMSS>/` (gitignored) of all existing configs, `.kiro/`, `docs/`, and `ltm/store/` before touching anything.
+1. Creates a pre-migration backup in `.harnkit/backup/<YYYYMMDD-HHMMSS>/` (gitignored) of all existing configs, `.kiro/`, `docs/`, and LTM stores before touching anything, and auto-migrates legacy root HARNKIT files (`.ai-kit.json`, `ai-kit.policy.json`, `ltm/`, `.ai-kit-backup/`, HARNKIT scripts in `scripts/`) into `.harnkit/` without touching user files.
 2. Migrates `.kiro/steering/*.md` → `docs/` (stripping frontmatter), `.kiro/specs/<spec>/*.md` → `docs/specs/<spec>/`, and any other custom `.kiro/` files → `docs/migrated/kiro/`.
 3. Migrates hybrid/legacy rules (`.cursorrules`, `.cursor/rules/`, `.windsurfrules`, `GEMINI.md`) → `docs/migrated/` without losing content (pass `--cleanup-legacy` to remove originals after migration).
-4. Initializes or updates `ltm/` to `mode: "agent-managed"` (preserves existing `ltm/store/*.jsonl` data).
+4. Initializes or updates `.harnkit/ltm/` to `mode: "agent-managed"` (preserves existing `.harnkit/ltm/store/*.jsonl` data).
 5. Scaffolds missing enterprise documentation templates in `docs/` (`architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `README.md`) without overwriting existing files.
-6. Patches `.gitignore` with `ltm/`, `.ai-kit-backup/`, `tmp/`, and `__pycache__/` ignore rules if missing.
+6. Patches `.gitignore` with `.harnkit/ltm/`, `.harnkit/backup/`, `.harnkit/tmp/`, and `__pycache__/` ignore rules if missing.
 7. Creates or upgrades `AGENTS.md` (with `docs/` map, structured team rules, and Caveman Mode), `CLAUDE.md`, `.github/copilot-instructions.md`, and `docs/ltm-operations.md`.
-8. Installs `scripts/backup.py` for mandatory cross-platform pre-edit external backups (outside Git) and 7-day retention checks at session end (`"FINE SESSIONE"`).
-   - If team memory is enabled: writes/merges `team-memory` in `.mcp.json` and (harness `copilot`) `.vscode/mcp.json`, preserving custom env keys; installs `scripts/mcp_probe.py`; with `--team-gh-user` installs `scripts/git_credential_gh_user.py` and injects it via `GIT_CONFIG_*` (multi-account `gh`, no `gh auth switch`, no token on disk).
+8. Installs `.harnkit/scripts/backup.py` for mandatory cross-platform pre-edit external backups (outside Git) and 7-day retention checks at session end (`"FINE SESSIONE"`).
+   - If team memory is enabled: writes/merges `team-memory` in `.mcp.json` and (harness `copilot`) `.vscode/mcp.json`, preserving custom env keys; installs `.harnkit/scripts/mcp_probe.py`; with `--team-gh-user` installs `.harnkit/scripts/git_credential_gh_user.py` and injects it via `GIT_CONFIG_*` (multi-account `gh`, no `gh auth switch`, no token on disk).
 9. Removes `.kiro/` (already backed up and migrated).
 10. Runs `ltm.py regenerate` and `ltm.py validate`.
 
@@ -64,9 +63,9 @@ Expected: `Result: PASS` (`"overall": "healthy"`, `"valid": true`, `"project_dri
 
 ## LTM Web UI, Delete & Harmonize
 
-- Launch Web UI: `python ltm/bin/ltm_web.py` (search, select/delete, conflict detection, harmonize, `--export-html`).
-- Selective delete: `python ltm/bin/ltm.py delete --store checkpoints --ids <id> --confirm` (or `--match`, `--older-than-days`).
-- Harmonize: `python ltm/bin/ltm.py harmonize --keep-last 20 --compact --confirm`.
+- Launch Web UI: `python .harnkit/ltm/bin/ltm_web.py` (search, select/delete, conflict detection, harmonize, `--export-html`).
+- Selective delete: `python .harnkit/ltm/bin/ltm.py delete --store checkpoints --ids <id> --confirm` (or `--match`, `--older-than-days`).
+- Harmonize: `python .harnkit/ltm/bin/ltm.py harmonize --keep-last 20 --compact --confirm`.
 
 ## Unified CLI & Chat Commands (`/harnkit <command>` or legacy `/ai-kit <command>`)
 
