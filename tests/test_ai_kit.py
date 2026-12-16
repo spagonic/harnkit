@@ -451,10 +451,10 @@ class AIKitEnterpriseTests(unittest.TestCase):
             )
             self.assertEqual(ok_chk.returncode, 0, ok_chk.stdout + ok_chk.stderr)
 
-            # Inject fake GitHub token into .harnkit/docs/ -> secret_guard & check_install must fail
-            (proj / ".harnkit" / "docs" / "leak.md").write_text("token: ghp_1234567890abcdefghij1234567890abcd\n", encoding="utf-8")
+            # Inject fake GitHub token into docs/ -> secret_guard & check_install must fail
+            (proj / "docs" / "leak.md").write_text("token: ghp_1234567890abcdefghij1234567890abcd\n", encoding="utf-8")
             bad_sg = subprocess.run(
-                [sys.executable, str(sg_py), str(proj / ".harnkit" / "docs"), "--json"],
+                [sys.executable, str(sg_py), str(proj / "docs"), "--json"],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(bad_sg.returncode, 1)
@@ -498,7 +498,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("healthy", ltm_res.stdout)
 
             sg_res = subprocess.run(
-                [sys.executable, str(ai_kit_py), "--project", str(proj), "secret-scan", str(proj / ".harnkit" / "docs"), "--json"],
+                [sys.executable, str(ai_kit_py), "--project", str(proj), "secret-scan", str(proj / "docs"), "--json"],
                 capture_output=True, text=True, check=True,
             )
             self.assertTrue(json.loads(sg_res.stdout)["clean"])

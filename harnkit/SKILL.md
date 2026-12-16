@@ -13,8 +13,9 @@ This skill standardizes any project so it works identically across **Antigravity
 
 ## Target Structure
 
-- `.harnkit/`: Self-contained HARNKIT workspace folder (`config.json`, `policy.json`, `docs/` enterprise templates & `ltm-operations.md`, `ltm/` local LTM, `scripts/` operational tools like `backup.py` & `secret_guard.py`, `backup/` local backups, `tmp/` gitignored scratch scripts) — prevents collisions with project directories (`docs/`, `scripts/`, `tmp/`).
-- `AGENTS.md`: Single source of truth for workspace rules, LTM recall/checkpoint/regenerate driver, `"INIZIO SESSIONE"` / `"FINE SESSIONE"` workflows, and `.harnkit/docs/` map.
+- `.harnkit/`: Self-contained HARNKIT workspace folder (`config.json`, `policy.json`, `docs/ltm-operations.md`, `ltm/` local LTM, `scripts/` operational tools like `backup.py` & `secret_guard.py`, `backup/` local backups, `tmp/` gitignored scratch scripts) — prevents collisions with project directories (`scripts/`, `tmp/`).
+- `docs/`: Project/team documentation (`README.md`, `architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `specs/`, `migrated/`) — kept at project root and never moved into `.harnkit/`.
+- `AGENTS.md`: Single source of truth for workspace rules, LTM recall/checkpoint/regenerate driver, `"INIZIO SESSIONE"` / `"FINE SESSIONE"` workflows, and `docs/` map.
 - `CLAUDE.md`: `@AGENTS.md` wrapper for Claude Code.
 - `.github/copilot-instructions.md`: Pointer to `AGENTS.md` for GitHub Copilot.
 - `.gitignore`: Includes `.harnkit/ltm/` local-private ignore block, `.harnkit/backup/`, and `.harnkit/tmp/` (for temporary engineered scripts).
@@ -38,13 +39,13 @@ python "$HOME/.agents/skills/harnkit/scripts/ai_kit_setup.py" "<PROJECT_PATH>" -
 *(On Windows PowerShell use `$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit_setup.py`.)*
 
 ### What the script does
-1. Creates a pre-migration backup in `.harnkit/backup/<YYYYMMDD-HHMMSS>/` (gitignored) of all existing configs, `.kiro/`, `docs/`, and LTM stores before touching anything, and auto-migrates legacy root HARNKIT files (`.ai-kit.json`, `ai-kit.policy.json`, `ltm/`, `.harnkit/docs/`-managed templates from `docs/`, `.ai-kit-backup/`, HARNKIT scripts in `scripts/`) into `.harnkit/` without touching user files.
-2. Migrates `.kiro/steering/*.md` → `.harnkit/docs/` (stripping frontmatter), `.kiro/specs/<spec>/*.md` → `.harnkit/docs/specs/<spec>/`, and any other custom `.kiro/` files → `.harnkit/docs/migrated/kiro/`.
-3. Migrates hybrid/legacy rules (`.cursorrules`, `.cursor/rules/`, `.windsurfrules`, `GEMINI.md`) → `.harnkit/docs/migrated/` without losing content (pass `--cleanup-legacy` to remove originals after migration).
+1. Creates a pre-migration backup in `.harnkit/backup/<YYYYMMDD-HHMMSS>/` (gitignored) of all existing configs, `.kiro/`, `docs/`, and LTM stores before touching anything, and safely migrates only verified HARNKIT files (`.ai-kit.json`, `ai-kit.policy.json`, `ltm-power`-managed `ltm/`, `docs/ltm-operations.md`, `.ai-kit-backup/`, HARNKIT-signed scripts in `scripts/`) into `.harnkit/` — any non-HARNKIT or ambiguous files are left untouched with explicit `manual_actions` instructions.
+2. Migrates `.kiro/steering/*.md` → `docs/` (stripping frontmatter), `.kiro/specs/<spec>/*.md` → `docs/specs/<spec>/`, and any other custom `.kiro/` files → `docs/migrated/kiro/`.
+3. Migrates hybrid/legacy rules (`.cursorrules`, `.cursor/rules/`, `.windsurfrules`, `GEMINI.md`) → `docs/migrated/` without losing content (pass `--cleanup-legacy` to remove originals after migration).
 4. Initializes or updates `.harnkit/ltm/` to `mode: "agent-managed"` (preserves existing `.harnkit/ltm/store/*.jsonl` data).
-5. Scaffolds missing enterprise documentation templates in `.harnkit/docs/` (`architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `README.md`) without overwriting existing files.
+5. Scaffolds missing enterprise documentation templates in `docs/` (`architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `README.md`) without overwriting existing files.
 6. Patches `.gitignore` with `.harnkit/ltm/`, `.harnkit/backup/`, `.harnkit/tmp/`, and `__pycache__/` ignore rules if missing.
-7. Creates or upgrades `AGENTS.md` (with `.harnkit/docs/` map, structured team rules, and Caveman Mode), `CLAUDE.md`, `.github/copilot-instructions.md`, and `.harnkit/docs/ltm-operations.md`.
+7. Creates or upgrades `AGENTS.md` (with `docs/` map, structured team rules, and Caveman Mode), `CLAUDE.md`, `.github/copilot-instructions.md`, and `.harnkit/docs/ltm-operations.md`.
 8. Installs `.harnkit/scripts/backup.py` for mandatory cross-platform pre-edit external backups (outside Git) and 7-day retention checks at session end (`"FINE SESSIONE"`).
    - If team memory is enabled: writes/merges `team-memory` in `.mcp.json` and (harness `copilot`) `.vscode/mcp.json`, preserving custom env keys; installs `.harnkit/scripts/mcp_probe.py`; with `--team-gh-user` installs `.harnkit/scripts/git_credential_gh_user.py` and injects it via `GIT_CONFIG_*` (multi-account `gh`, no `gh auth switch`, no token on disk).
 9. Removes `.kiro/` (already backed up and migrated).

@@ -8,6 +8,7 @@ and non-interactive ai_kit_setup.py execution on a temporary project.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import py_compile
 import subprocess
@@ -127,33 +128,38 @@ def check_legacy_migration_e2e(root: Path) -> None:
         (proj / "ltm" / "config.json").write_text('{"created_by": "ltm-power"}\n', encoding="utf-8")
         (proj / "ltm" / "store" / "checkpoints.jsonl").write_text('{"id": "chk_000001", "summary": "keep me"}\n', encoding="utf-8")
         (proj / "scripts").mkdir()
-        (proj / "scripts" / "backup.py").write_text("# legacy\n", encoding="utf-8")
+        (proj / "scripts" / "backup.py").write_text("# AI-KIT backup\n", encoding="utf-8")
+        (proj / "scripts" / "secret_guard.py").write_text("# custom user script with same name\n", encoding="utf-8")
         (proj / "scripts" / "user_custom.py").write_text("# user script\n", encoding="utf-8")
         (proj / "docs").mkdir()
-        (proj / "docs" / "ltm-operations.md").write_text("# old\n", encoding="utf-8")
-        (proj / "docs" / "README.md").write_text("# old readme\n", encoding="utf-8")
+        (proj / "docs" / "ltm-operations.md").write_text("# LTM Operations & Memory Format\n", encoding="utf-8")
+        (proj / "docs" / "README.md").write_text("# Project README\n", encoding="utf-8")
         (proj / "docs" / "user_doc.md").write_text("# custom project doc\n", encoding="utf-8")
         (proj / ".ai-kit-backup" / "20260101-000000").mkdir(parents=True)
         (proj / ".ai-kit-backup" / "20260101-000000" / "note.txt").write_text("old-bk\n", encoding="utf-8")
         (proj / ".gitignore").write_text("# --- ltm-power ---\nltm/store/*.jsonl\ntmp/\n# --- /ltm-power ---\n", encoding="utf-8")
 
         no_log_env = {**os.environ, "AI_KIT_LOG_DISABLE": "1"}
-        subprocess.run(
+        mig_proc = subprocess.run(
             [sys.executable, str(setup_script), str(proj), "--yes"],
             capture_output=True,
             text=True,
             env=no_log_env,
             check=True,
         )
+        mig_json = json.loads(mig_proc.stdout)[0]
         checks = [
             ((proj / ".harnkit" / "config.json").is_file(), "migration: missing .harnkit/config.json"),
             ((proj / ".harnkit" / "policy.json").is_file(), "migration: missing .harnkit/policy.json"),
             ("keep me" in (proj / ".harnkit" / "ltm" / "store" / "checkpoints.jsonl").read_text(encoding="utf-8"), "migration: lost checkpoint"),
             ((proj / ".harnkit" / "scripts" / "backup.py").is_file(), "migration: missing .harnkit/scripts/backup.py"),
             ((proj / ".harnkit" / "docs" / "ltm-operations.md").is_file(), "migration: missing .harnkit/docs/ltm-operations.md"),
-            ((proj / ".harnkit" / "docs" / "README.md").is_file(), "migration: missing .harnkit/docs/README.md"),
+            ((proj / "docs" / "README.md").is_file(), "migration: moved project docs/README.md"),
+            ("# Project README" in (proj / "docs" / "README.md").read_text(encoding="utf-8"), "migration: overwrote project docs/README.md"),
             ((proj / "docs" / "user_doc.md").is_file(), "migration: clobbered user docs/user_doc.md"),
             (not (proj / "docs" / "ltm-operations.md").exists(), "migration: legacy docs/ltm-operations.md still present"),
+            ((proj / "scripts" / "secret_guard.py").is_file(), "migration: clobbered custom scripts/secret_guard.py"),
+            (any("scripts/secret_guard.py" in m for m in mig_json.get("manual_actions", [])), "migration: missing manual_actions hint for custom script"),
             ((proj / ".harnkit" / "backup" / "20260101-000000" / "note.txt").is_file(), "migration: lost old backup"),
             ((proj / "scripts" / "user_custom.py").is_file(), "migration: clobbered user scripts/user_custom.py"),
             (not (proj / ".ai-kit.json").exists(), "migration: legacy .ai-kit.json still present"),

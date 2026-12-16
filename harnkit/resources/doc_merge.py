@@ -286,18 +286,13 @@ def _collect_markdown_files(docs_dir: Path) -> list[Path]:
     return files
 
 
-def _docs_dir(project_dir: Path) -> Path:
-    hk_docs = project_dir / ".harnkit" / "docs"
-    return hk_docs if hk_docs.is_dir() else (project_dir / "docs")
-
-
 def analyze_docs(
     project_dir: Path,
     shared_docs_dir: Path | None = None,
     use_git_authors: bool = True,
 ) -> dict[str, Any]:
     """Analyze local docs/ (and optional shared team-memory docs) for duplicates & conflicts."""
-    docs_dir = _docs_dir(project_dir)
+    docs_dir = project_dir / "docs"
     all_sections: list[DocSection] = []
     findings: list[MergeFinding] = []
 
@@ -442,8 +437,8 @@ def apply_identical_merges(project_dir: Path, analysis: dict[str, Any]) -> dict[
             continue
         # Only mutate files inside project_dir/docs
         try:
-            _safe_rel(pa, _docs_dir(project_dir))
-            _safe_rel(pb, _docs_dir(project_dir))
+            _safe_rel(pa, project_dir / "docs")
+            _safe_rel(pb, project_dir / "docs")
         except ValueError:
             continue
 
