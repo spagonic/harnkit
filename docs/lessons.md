@@ -114,3 +114,10 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Sintomo**: Comandi lunghi (`update --all`, `doctor`) senza avanzamento `%`, output JSON grezzo in terminale, `doctor`/`ltm` eseguiti fuori progetto generavano errori.
 - **Causa radice**: Mancanza di formatter CLI separati da `--json` e di guard sul contesto progetto.
 - **Soluzione / Workaround**: Output human-friendly + colori ANSI su TTY di default (tabella `telemetry`, riepiloghi `update`/`projects`/`setup`/`ltm`) con `--json` per CI/test; `ProgressSpinner` con barra `%` su `stderr` (`ui_progress.py`); `doctor` globale fuori progetto e blocco `[INFO]` per comandi project-only.
+
+### [2026-12-17] `.harnkit/tmp/` confliggeva con le regole di progetto su `tmp/` (`v1.2.6` -> `v1.2.7`)
+- **Autore**: Carlo S.
+- **Area**: `harnkit/scripts/ai_kit_setup.py` / `check_install.py`
+- **Sintomo**: Nei progetti con convenzione `tmp/` (es. `.github/copilot-instructions.md`, regole custom `AGENTS.md`), `ai_kit_setup.py` riscriveva `in \`tmp/\`` in `in \`.harnkit/tmp/\`` anche fuori da `AI-KIT:START...END`, eliminava `project/tmp/` se vuota e creava `.harnkit/tmp/` in `install_backup_script()`.
+- **Causa radice**: Confusione tra runtime HARNKIT (`.harnkit/`) e cartella scratch temporanea del progetto (`tmp/`), più `text.replace()` globale su `AGENTS.md` e `mkdir` residuo in `install_backup_script()`.
+- **Soluzione / Workaround**: `DEFAULT_TMP_DIR = "tmp"` (override opzionale via `--tmp-dir`), stop a `text.replace` fuori blocco e a `leg_tmp.rmdir()`, rimosso `mkdir` di `.harnkit/tmp` in `install_backup_script()`, e auto-healing in `ai_kit_setup.py` su `harnkit update` (`tmp_dir: .harnkit/tmp` -> `tmp`, ripristino `in \`tmp/\`` in `AGENTS.md`, rimozione `.harnkit/tmp/` vuota).

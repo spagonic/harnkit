@@ -13,6 +13,7 @@ Registro condiviso delle decisioni architetturali e tecniche.
 | ADR-0003 | 2026-12-15 | Carlo S. | Accepted | Telemetria reale read-only da transcript locali senza ritenzione prompt |
 | ADR-0004 | 2026-12-15 | Carlo S. | Accepted | Doc-Merge nativo, check link rotti, conflict check live e LTM Promote |
 | ADR-0005 | 2026-12-16 | Carlo S. | Accepted | Isolamento workspace HARNKIT in `.harnkit/` con migrazione content-aware |
+| ADR-0006 | 2026-12-17 | Carlo S. | Accepted | Separazione `tmp/` di progetto da `.harnkit/` e auto-healing su update (v1.2.7) |
 
 ---
 
@@ -70,3 +71,11 @@ Registro condiviso delle decisioni architetturali e tecniche.
 - **Contesto**: Il setup precedente spargeva `ltm/`, `scripts/`, `.ai-kit.json`, `.ai-kit-backup/` e `tmp/` nella root del progetto, creando rischio di collisione con directory esistenti del progetto (`scripts/`, `tmp/`).
 - **Decisione**: Concentrare tutti gli artefatti gestiti da HARNKIT in `.harnkit/` (`config.json`, `policy.json`, `docs/ltm-operations.md`, `ltm/`, `scripts/`, `backup/`, `tmp/`), lasciando in root solo i file richiesti dagli harness (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.mcp.json`, `.vscode/mcp.json`, `.gitignore`) e `docs/` di progetto. La migrazione verifica la firma/contenuto prima di spostare ed emette `manual_actions` per file custom o ambigui.
 - **Conseguenze**: Zero collisioni sui progetti esistenti, retrocompatibilità con fallback in `check_install.py`/`self_update.py`/`ai_kit.py`/`ltm.py`, e preservazione integrale della `docs/` di progetto.
+
+### ADR-0006: Separazione `tmp/` di progetto da `.harnkit/` e auto-healing su update (`v1.2.7`)
+- **Data**: 2026-12-17
+- **Autore**: Carlo S.
+- **Stato**: Accepted
+- **Contesto**: Con ADR-0005 era stato spostato anche `tmp/` in `.harnkit/tmp/`, ma gli script temporanei one-shot (e la loro promozione in `scripts/`) appartengono al flusso operativo del progetto, non al runtime distribuito di HARNKIT. Inoltre `ai_kit_setup.py` riscriveva `in \`tmp/\`` fuori dal blocco `AI-KIT:START...END` e cancellava `project/tmp/` se vuota.
+- **Decisione**: Ripristinare `DEFAULT_TMP_DIR = "tmp"` (configurabile via `--tmp-dir` / `.harnkit/config.json` con validazione anti path-traversal), rimuovere la riscrittura fuori `AI-KIT:START...END` e la cancellazione di `project/tmp/`, e aggiungere auto-healing in `ai_kit_setup.py` per migrare `.harnkit/tmp` -> `tmp` e ripristinare `AGENTS.md`/`.gitignore` sui progetti `v1.2.6`.
+- **Conseguenze**: Netta separazione tra runtime HARNKIT (`.harnkit/`) e scratch/promozione di progetto (`tmp/` -> `scripts/`), senza configurazioni manuali per progetto.
