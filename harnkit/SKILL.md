@@ -13,12 +13,12 @@ This skill standardizes any project so it works identically across **Antigravity
 
 ## Target Structure
 
-- `.harnkit/`: Self-contained HARNKIT workspace folder (`config.json`, `policy.json`, `docs/ltm-operations.md`, `ltm/` local LTM, `scripts/` operational tools like `backup.py` & `secret_guard.py`, `backup/` local backups, `tmp/` gitignored scratch scripts) — prevents collisions with project directories (`scripts/`, `tmp/`).
+- `.harnkit/`: Self-contained HARNKIT workspace folder (`config.json`, `policy.json`, `docs/ltm-operations.md`, `ltm/` local LTM, `scripts/` operational tools like `backup.py` & `secret_guard.py`, `backup/` local backups) — prevents collisions with project directories (`scripts/`, `tmp/`).
 - `docs/`: Project/team documentation (`README.md`, `architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `specs/`, `migrated/`) — kept at project root and never moved into `.harnkit/`.
 - `AGENTS.md`: Single source of truth for workspace rules, LTM recall/checkpoint/regenerate driver, `"INIZIO SESSIONE"` / `"FINE SESSIONE"` workflows, and `docs/` map.
 - `CLAUDE.md`: `@AGENTS.md` wrapper for Claude Code.
 - `.github/copilot-instructions.md`: Pointer to `AGENTS.md` for GitHub Copilot.
-- `.gitignore`: Includes `.harnkit/ltm/` local-private ignore block, `.harnkit/backup/`, and `.harnkit/tmp/` (for temporary engineered scripts).
+- `.gitignore`: Includes `.harnkit/ltm/` local-private ignore block, `.harnkit/backup/`, and `tmp/` (for temporary project scripts).
 - No `.kiro/` directory.
 
 ## How to Apply to Any Project
@@ -44,7 +44,7 @@ python "$HOME/.agents/skills/harnkit/scripts/ai_kit_setup.py" "<PROJECT_PATH>" -
 3. Migrates hybrid/legacy rules (`.cursorrules`, `.cursor/rules/`, `.windsurfrules`, `GEMINI.md`) → `docs/migrated/` without losing content (pass `--cleanup-legacy` to remove originals after migration).
 4. Initializes or updates `.harnkit/ltm/` to `mode: "agent-managed"` (preserves existing `.harnkit/ltm/store/*.jsonl` data).
 5. Scaffolds missing enterprise documentation templates in `docs/` (`architecture.md`, `decisions.md`, `lessons.md`, `runbook.md`, `glossary.md`, `security.md`, `handoffs/`, `README.md`) without overwriting existing files.
-6. Patches `.gitignore` with `.harnkit/ltm/`, `.harnkit/backup/`, `.harnkit/tmp/`, and `__pycache__/` ignore rules if missing.
+6. Patches `.gitignore` with `.harnkit/ltm/`, `.harnkit/backup/`, `tmp/`, and `__pycache__/` ignore rules if missing.
 7. Creates or upgrades `AGENTS.md` (with `docs/` map, structured team rules, and Caveman Mode), `CLAUDE.md`, `.github/copilot-instructions.md`, and `.harnkit/docs/ltm-operations.md`.
 8. Installs `.harnkit/scripts/backup.py` for mandatory cross-platform pre-edit external backups (outside Git) and 7-day retention checks at session end (`"FINE SESSIONE"`).
    - If team memory is enabled: writes/merges `team-memory` in `.mcp.json` and (harness `copilot`) `.vscode/mcp.json`, preserving custom env keys; installs `.harnkit/scripts/mcp_probe.py`; with `--team-gh-user` installs `.harnkit/scripts/git_credential_gh_user.py` and injects it via `GIT_CONFIG_*` (multi-account `gh`, no `gh auth switch`, no token on disk).

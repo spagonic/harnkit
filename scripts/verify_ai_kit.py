@@ -82,7 +82,7 @@ def check_setup_e2e(root: Path) -> None:
             (any(m in agents for m in ("SESSION START", "INIZIO SESSIONE")), "missing SESSION START / INIZIO SESSIONE keyword"),
             (any(m in agents for m in ("SESSION END", "FINE SESSIONE")), "missing SESSION END / FINE SESSIONE keyword"),
             ("--retention-days 7" in agents, "missing 7-day retention check"),
-            (".harnkit/tmp/" in gitignore, "missing .harnkit/tmp/ in .gitignore"),
+            ("tmp/" in gitignore, "missing tmp/ in .gitignore"),
         ]
         for ok, msg in required_checks:
             if not ok:
@@ -180,6 +180,93 @@ def check_legacy_migration_e2e(root: Path) -> None:
         )
 
 
+def check_custom_tmp_dir_e2e(root: Path) -> None:
+    setup_script = root / "harnkit" / "scripts" / "ai_kit_setup.py"
+    check_script = root / "harnkit" / "scripts" / "check_install.py"
+    no_log_env = {**os.environ, "AI_KIT_LOG_DISABLE": "1"}
+    with tempfile.TemporaryDirectory(prefix="harnkit-tmp-") as tmp:
+        proj = Path(tmp) / "custom-tmp-project"
+        proj.mkdir()
+        (proj / "tmp").mkdir()
+        (proj / "AGENTS.md").write_text(
+            "# Project Rules\n\n4. Keep one-shot scripts in `tmp/`.\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [sys.executable, str(setup_script), str(proj), "--yes", "--json"],
+            capture_output=True,
+            text=True,
+            env=no_log_env,
+            check=True,
+        )
+        agents_text = (proj / "AGENTS.md").read_text(encoding="utf-8")
+        gi_text = (proj / ".gitignore").read_text(encoding="utf-8")
+        cfg_data = json.loads((proj / ".harnkit" / "config.json").read_text(encoding="utf-8"))
+        checks = [
+            ((proj / "tmp").is_dir(), "default_tmp: deleted empty project tmp/ directory"),
+            ("4. Keep one-shot scripts in `tmp/`." in agents_text, "default_tmp: rewrote AGENTS.md outside AI-KIT block"),
+            ("in `tmp/`" in agents_text, "default_tmp: AI-KIT block did not use tmp/"),
+            (".harnkit/tmp/" not in agents_text, "default_tmp: AI-KIT block still referenced .harnkit/tmp/"),
+            ("tmp/" in gi_text, "default_tmp: missing tmp/ in .gitignore"),
+            (cfg_data.get("tmp_dir") == "tmp", "default_tmp: config.json missing tmp_dir=tmp"),
+        ]
+        for ok, msg in checks:
+            if not ok:
+                raise AssertionError(msg)
+        subprocess.run(
+            [sys.executable, str(check_script), "--skills-root", str(root), "--project", str(proj), "--strict"],
+            capture_output=True,
+            text=True,
+            env=no_log_env,
+            check=True,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="harnkit-v126-heal-") as tmp:
+        proj = Path(tmp) / "v126-project"
+        proj.mkdir()
+        (proj / ".harnkit" / "tmp").mkdir(parents=True)
+        (proj / ".harnkit" / "config.json").write_text(
+            '{"project_name": "v126-project", "tmp_dir": ".harnkit/tmp"}\n',
+            encoding="utf-8",
+        )
+        (proj / "AGENTS.md").write_text(
+            "# Project Rules\n\n4. Keep one-shot scripts in `.harnkit/tmp/`.\n",
+            encoding="utf-8",
+        )
+        (proj / ".gitignore").write_text(
+            "# --- ltm-power ---\n.harnkit/ltm/store/*.jsonl\n.harnkit/tmp/\n# --- /ltm-power ---\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [sys.executable, str(setup_script), str(proj), "--yes", "--json"],
+            capture_output=True,
+            text=True,
+            env=no_log_env,
+            check=True,
+        )
+        agents_text = (proj / "AGENTS.md").read_text(encoding="utf-8")
+        gi_text = (proj / ".gitignore").read_text(encoding="utf-8")
+        cfg_data = json.loads((proj / ".harnkit" / "config.json").read_text(encoding="utf-8"))
+        checks = [
+            (not (proj / ".harnkit" / "tmp").exists(), "v126_heal: empty .harnkit/tmp/ was not removed"),
+            ((proj / "tmp").is_dir(), "v126_heal: project tmp/ was not created"),
+            ("4. Keep one-shot scripts in `tmp/`." in agents_text, "v126_heal: AGENTS.md Rule 4 was not healed to tmp/"),
+            (".harnkit/tmp/" not in agents_text, "v126_heal: .harnkit/tmp/ still present in AGENTS.md"),
+            (".harnkit/tmp/" not in gi_text and "tmp/" in gi_text, "v126_heal: .gitignore not updated to tmp/"),
+            (cfg_data.get("tmp_dir") == "tmp", "v126_heal: config.json tmp_dir not migrated to tmp"),
+        ]
+        for ok, msg in checks:
+            if not ok:
+                raise AssertionError(msg)
+        subprocess.run(
+            [sys.executable, str(check_script), "--skills-root", str(root), "--project", str(proj), "--strict"],
+            capture_output=True,
+            text=True,
+            env=no_log_env,
+            check=True,
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify AI-KIT build, setup E2E, and ZIP parity.")
     parser.add_argument(
@@ -195,7 +282,8 @@ def main() -> int:
     zip_count = check_zip_parity(root)
     check_setup_e2e(root)
     check_legacy_migration_e2e(root)
-    print(f"[OK] syntax=pass zip_files={zip_count} zip_parity=pass setup_e2e=pass legacy_migration_e2e=pass")
+    check_custom_tmp_dir_e2e(root)
+    print(f"[OK] syntax=pass zip_files={zip_count} zip_parity=pass setup_e2e=pass legacy_migration_e2e=pass custom_tmp_dir_e2e=pass")
     return 0
 
 

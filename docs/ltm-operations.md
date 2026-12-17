@@ -27,7 +27,7 @@
 
 - **Web UI (interrogazione, selezione, cancellazione, riarmonizzazione)**:
   - Avvia server locale: `python .harnkit/ltm/bin/ltm_web.py` (`http://127.0.0.1:8765`, `--port`, `--no-browser`)
-  - Esporta snapshot HTML statico read-only: `python .harnkit/ltm/bin/ltm_web.py --export-html .harnkit/tmp/ltm-snapshot.html`
+  - Esporta snapshot HTML statico read-only: `python .harnkit/ltm/bin/ltm_web.py --export-html tmp/ltm-snapshot.html`
 - **Cancellazione selettiva** (default dry-run, aggiungi `--confirm` per applicare):
   - Per ID: `python .harnkit/ltm/bin/ltm.py delete --store checkpoints --ids chk_000001 chk_000002 --confirm`
   - Per parola chiave o età: `python .harnkit/ltm/bin/ltm.py delete --store checkpoints --match "<termine>" --confirm` oppure `--older-than-days 30 --confirm`

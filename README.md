@@ -124,8 +124,8 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 ## 4. Daily Workflows & Operational Rules
 
 - **Session Start (`"SESSION START"` / `"INIZIO SESSIONE"`)**: checks HARNKIT version (12h TTL; also runs on 1st turn of normal chats), reads `.harnkit/ltm/runtime/` and `docs/`, recalls live `team-memory` (if enabled), activates operational rules, and summarizes active context.
-- **Session End (`"SESSION END"` / `"FINE SESSIONE"`)**: auto-saves `[LOCAL]` LTM checkpoint + `regenerate`, asks one-shot confirmation for `[SHARED]` `docs/` + optional `git commit/push`, promotes or cleans `.harnkit/tmp/` scripts, and checks backups older than 7 days (`--check-old --retention-days 7`).
-- **Core Rules in `AGENTS.md`**: fix verified issues directly; external backup (`.harnkit/scripts/backup.py`, `global` or `local` via `.harnkit/config.json`) before edits; no inline scripts (engineered scripts in `.harnkit/tmp/`); no `commit`/`push`/`release`/`bump` without explicit authorization; Caveman Mode (`full`).
+- **Session End (`"SESSION END"` / `"FINE SESSIONE"`)**: auto-saves `[LOCAL]` LTM checkpoint + `regenerate`, asks one-shot confirmation for `[SHARED]` `docs/` + optional `git commit/push`, promotes or cleans `tmp/` scripts, and checks backups older than 7 days (`--check-old --retention-days 7`).
+- **Core Rules in `AGENTS.md`**: fix verified issues directly; external backup (`.harnkit/scripts/backup.py`, `global` or `local` via `.harnkit/config.json`) before edits; no inline scripts (engineered scripts in `tmp/`); no `commit`/`push`/`release`/`bump` without explicit authorization; Caveman Mode (`full`).
 
 ---
 

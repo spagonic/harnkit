@@ -29,7 +29,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.2.6"
+AI_KIT_VERSION = "1.2.7"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
@@ -47,18 +47,44 @@ HARNKIT_MANAGED_SCRIPTS = (
     "backup.ps1",
 )
 
-LTM_GITIGNORE_BLOCK = """
-# --- ltm-power ---
-.harnkit/ltm/store/*.jsonl
-.harnkit/ltm/runtime/*
-.harnkit/ltm/reports/*
-.harnkit/ltm/snapshots/*
-.harnkit/backup/
-.harnkit/tmp/
-__pycache__/
-*.py[cod]
-# --- /ltm-power ---
-""".lstrip("\n")
+DEFAULT_TMP_DIR = "tmp"
+
+
+def normalize_tmp_dir(raw: Any) -> str:
+    """Validate and normalize relative temporary script directory (Secure by Design)."""
+    if raw is None:
+        return DEFAULT_TMP_DIR
+    val = str(raw).strip().replace("\\", "/").strip("/")
+    if not val:
+        return DEFAULT_TMP_DIR
+    if val.startswith("/") or (len(val) >= 2 and val[1] == ":"):
+        raise ValueError(f"tmp_dir must be a relative path inside the project: {raw!r}")
+    if any(ch in val for ch in ("\x00", "\n", "\r", "`", '"', "'")):
+        raise ValueError(f"tmp_dir contains invalid characters: {raw!r}")
+    parts = [p for p in val.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"tmp_dir must not contain '.' or '..' segments: {raw!r}")
+    return "/".join(parts)
+
+
+def render_gitignore_block(tmp_dir: str = DEFAULT_TMP_DIR) -> str:
+    norm_tmp = normalize_tmp_dir(tmp_dir)
+    lines = [
+        "# --- ltm-power ---",
+        ".harnkit/ltm/store/*.jsonl",
+        ".harnkit/ltm/runtime/*",
+        ".harnkit/ltm/reports/*",
+        ".harnkit/ltm/snapshots/*",
+        ".harnkit/backup/",
+        f"{norm_tmp}/",
+    ]
+    if norm_tmp != DEFAULT_TMP_DIR:
+        lines.append(f"{DEFAULT_TMP_DIR}/")
+    lines.extend(["__pycache__/", "*.py[cod]", "# --- /ltm-power ---"])
+    return "\n".join(lines) + "\n"
+
+
+LTM_GITIGNORE_BLOCK = render_gitignore_block(DEFAULT_TMP_DIR)
 
 BACKUP_TARGETS = [
     ".kiro",
@@ -173,6 +199,7 @@ def load_config(project: Path) -> dict[str, Any]:
         "enable_caveman": True,
         "caveman_level": "full",
         "backup_location": "global",
+        "tmp_dir": DEFAULT_TMP_DIR,
         "language": "auto",
         "log_retention_days": 7,
         "policy_url": "",
@@ -196,6 +223,9 @@ def load_config(project: Path) -> dict[str, Any]:
                 base.update(loaded)
         except json.JSONDecodeError:
             pass
+    if base.get("tmp_dir") == ".harnkit/tmp":
+        base["tmp_dir"] = DEFAULT_TMP_DIR
+    base["tmp_dir"] = normalize_tmp_dir(base.get("tmp_dir"))
     return base
 
 
@@ -574,12 +604,7 @@ def migrate_legacy_root_to_harnkit(project: Path, dry_run: bool = False) -> tupl
                 if not any(leg_scripts.iterdir()):
                     leg_scripts.rmdir()
 
-    # 6. Clean empty legacy tmp/ and ensure .harnkit/tmp/ exists
-    leg_tmp = project / "tmp"
-    if not dry_run:
-        (hk / "tmp").mkdir(parents=True, exist_ok=True)
-        if leg_tmp.is_dir() and not any(leg_tmp.iterdir()):
-            leg_tmp.rmdir()
+    # 6. Legacy tmp/ is project-owned (never delete); tmp_dir is created in apply_to_project.
 
     # 7. Only migrate HARNKIT's internal ltm-operations.md if signature matches; NEVER move project docs/!
     leg_ltm_ops = project / "docs" / "ltm-operations.md"
@@ -722,7 +747,6 @@ def install_backup_script(project: Path, dry_run: bool = False) -> str | None:
     dest = dest_dir / "backup.py"
     if not dry_run:
         dest_dir.mkdir(parents=True, exist_ok=True)
-        (project / HARNKIT_DIR / "tmp").mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
         for extra in ("backup_web.py", "secret_guard.py", "ai_kit_log.py", "observability_web.py"):
             ex_src = RESOURCES / extra
@@ -754,29 +778,32 @@ def install_team_mcp_tools(project: Path, cfg: dict[str, Any], dry_run: bool = F
     return installed
 
 
-def patch_gitignore(project: Path, dry_run: bool = False) -> None:
+def patch_gitignore(project: Path, tmp_dir: str = DEFAULT_TMP_DIR, dry_run: bool = False) -> None:
     if dry_run:
         return
+    block = render_gitignore_block(tmp_dir)
     gi = project / ".gitignore"
     if gi.exists():
         text = gi.read_text(encoding="utf-8", errors="replace")
         if "# --- ltm-power ---" in text and "# --- /ltm-power ---" in text:
             new_text = re.sub(
                 r"# --- ltm-power ---[\s\S]*?# --- /ltm-power ---\r?\n?",
-                lambda _m: LTM_GITIGNORE_BLOCK,
+                lambda _m: block,
                 text,
             )
             if new_text != text:
                 gi.write_text(new_text, encoding="utf-8")
             return
         sep = "\n" if text.endswith("\n") else "\n\n"
-        gi.write_text(text + sep + LTM_GITIGNORE_BLOCK, encoding="utf-8")
+        gi.write_text(text + sep + block, encoding="utf-8")
     else:
-        gi.write_text(LTM_GITIGNORE_BLOCK, encoding="utf-8")
+        gi.write_text(block, encoding="utf-8")
 
 
 def render_ai_kit_block(cfg: dict[str, Any]) -> str:
     lang = detect_lang(str(cfg.get("language", "auto")))
+    tmp_dir = normalize_tmp_dir(cfg.get("tmp_dir"))
+    tmp_slash = f"{tmp_dir}/"
     parts: list[str] = [AI_KIT_START]
 
     if lang == "en":
@@ -784,7 +811,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append("")
         parts.append("- **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive/irreversible actions or read-only analysis requests).")
         parts.append("- **External backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason \"<reason>\"` (stored in `~/.ai-kit-backups/<project>/` if `global` or `.harnkit/backup/` if `local` in `.harnkit/config.json`; Web UI search/purge: `python .harnkit/scripts/backup_web.py`).")
-        parts.append("- **Never use inline scripts — Engineered scripts in `.harnkit/tmp/`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `.harnkit/tmp/` (gitignored), parameterized and documented (`--help` / `Get-Help`).")
+        parts.append(f"- **Never use inline scripts — Engineered scripts in `{tmp_slash}`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `{tmp_slash}` (gitignored), parameterized and documented (`--help` / `Get-Help`).")
         parts.append("- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification.")
         parts.append("- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform NDJSON logs (`~/.ai-kit-logs/ai-kit.jsonl`, Datadog/Vector-ready); inspect/purge via `harnkit observability`.")
         parts.append("- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py`, no `shell=True`, `127.0.0.1` binding for local Web UIs, atomic writes).")
@@ -818,7 +845,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
                 parts.append(f"{init_idx}. Pull live shared team updates (`team_recall` on `team-memory-mcp`) and check for doc redundancies/conflicts (`ai-kit doc-merge --shared`).")
                 init_idx += 1
             caveman_note = f" **Mandatory output in caveman `{cfg.get('caveman_level', 'full')}` (no prose).**" if cfg.get("enable_caveman", True) else ""
-            parts.append(f"{init_idx}. Activate operational directives (`always fix`, `.harnkit/scripts/backup.py`, `.harnkit/tmp/` scripts, Caveman Mode) and summarize active context, open threads, and next steps.{caveman_note}")
+            parts.append(f"{init_idx}. Activate operational directives (`always fix`, `.harnkit/scripts/backup.py`, `{tmp_slash}` scripts, Caveman Mode) and summarize active context, open threads, and next steps.{caveman_note}")
             parts.append("")
             parts.append("### Session End Workflow (\"SESSION END\" / \"FINE SESSIONE\")")
             parts.append("When the user says `\"SESSION END\"` or `\"FINE SESSIONE\"`, run directly:")
@@ -832,7 +859,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"{step_idx}. Publish live to Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
                 step_idx += 1
-            parts.append(f"{step_idx}. Review `.harnkit/tmp/` scripts: promote useful ones to project `scripts/` with docs, otherwise remove them.")
+            parts.append(f"{step_idx}. Review `{tmp_slash}` scripts: promote useful ones to project `scripts/` with docs, otherwise remove them.")
             step_idx += 1
             parts.append(f"{step_idx}. Check backups older than 7 days (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) and **always ask the user** whether to `--prune` or keep them.")
 
@@ -859,7 +886,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
     parts.append("")
     parts.append("- **Correggi sempre i problemi rilevati**: quando individui bug, inconsistenze, duplicati, riferimenti obsoleti o gap tecnici verificati, correggili direttamente invece di limitarti a segnalarli (chiedi conferma solo per azioni distruttive/irreversibili o analisi pure).")
     parts.append("- **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason \"<motivo>\"` (salva in `~/.ai-kit-backups/<progetto>/` se `global` o `.harnkit/backup/` se `local` in `.harnkit/config.json`; Web UI ricerca/purge: `python .harnkit/scripts/backup_web.py`).")
-    parts.append("- **Mai scripting inline — Script ingegnerizzati in `.harnkit/tmp/`**: non eseguire script inline (`python -c`, one-liner complessi). Crea sempre script temporanei in `.harnkit/tmp/` (gitignored) ingegnerizzati, parametrici, riutilizzabili e con documentazione automatica (`--help` / `Get-Help`, docstring/`.SYNOPSIS`).")
+    parts.append(f"- **Mai scripting inline — Script ingegnerizzati in `{tmp_slash}`**: non eseguire script inline (`python -c`, one-liner complessi). Crea sempre script temporanei in `{tmp_slash}` (gitignored) ingegnerizzati, parametrici, riutilizzabili e con documentazione automatica (`--help` / `Get-Help`, docstring/`.SYNOPSIS`).")
     parts.append("- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite).")
     parts.append("- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON uniformi (`~/.ai-kit-logs/ai-kit.jsonl`, compatibili Datadog/Vector); ispezione/ricerca/purge via `harnkit observability`.")
     parts.append("- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py`, nessuna chiamata `shell=True`, binding solo `127.0.0.1` per Web UI locali, scritture atomiche).")
@@ -898,7 +925,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             else ""
         )
         parts.append(
-            f"{init_idx}. Attiva direttive operative (`correggi sempre`, backup `.harnkit/scripts/backup.py`, mai scripting inline/`.harnkit/tmp/`, Caveman Mode) e riassumi contesto, thread aperti e prossimi passi.{caveman_note}"
+            f"{init_idx}. Attiva direttive operative (`correggi sempre`, backup `.harnkit/scripts/backup.py`, mai scripting inline/`{tmp_slash}`, Caveman Mode) e riassumi contesto, thread aperti e prossimi passi.{caveman_note}"
         )
         parts.append("")
         parts.append("### Workflow di fine sessione (\"SESSION END\" / \"FINE SESSIONE\")")
@@ -913,7 +940,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         if cfg.get("enable_team_mcp", False):
             parts.append(f"{step_idx}. Pubblica live su Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
             step_idx += 1
-        parts.append(f"{step_idx}. Valuta gli script in `.harnkit/tmp/`: se utili al progetto, promuovili a script strutturali in `scripts/` con documentazione ed esempi d'uso in `docs/` (altrimenti rimuovili).")
+        parts.append(f"{step_idx}. Valuta gli script in `{tmp_slash}`: se utili al progetto, promuovili a script strutturali in `scripts/` con documentazione ed esempi d'uso in `docs/` (altrimenti rimuovili).")
         step_idx += 1
         parts.append(f"{step_idx}. Controlla i backup più vecchi di 1 settimana (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) e **chiedi sempre all'utente** se svecchiarli (`--prune`) oppure mantenerli.")
 
@@ -959,7 +986,8 @@ def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run
         text = agents_path.read_text(encoding="utf-8", errors="replace")
         text = text.replace(".kiro/steering/", "docs/")
         text = text.replace("python scripts/backup.py", "python .harnkit/scripts/backup.py")
-        text = text.replace("in `tmp/`", "in `.harnkit/tmp/`")
+        if normalize_tmp_dir(cfg.get("tmp_dir")) == "tmp":
+            text = text.replace("in `.harnkit/tmp/`", "in `tmp/`")
         text = text.replace("`.harnkit/docs/README.md`", "`docs/README.md`")
         text = text.replace("`.harnkit/docs/`", "`docs/`")
         text = text.replace("`docs/ltm-operations.md`", "`.harnkit/docs/ltm-operations.md`")
@@ -975,6 +1003,7 @@ def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run
         agents_path.write_text(text, encoding="utf-8")
     else:
         lang = detect_lang(str(cfg.get("language", "auto")))
+        tmp_slash = f"{normalize_tmp_dir(cfg.get('tmp_dir'))}/"
         docs_list = "\n".join(f"- `{d}`" for d in doc_files) if doc_files else "- `.harnkit/docs/ltm-operations.md`"
         if lang == "en":
             content = f"""# AGENTS.md — {cfg.get('project_name', project.name)} (AI-KIT Harness-Independent)
@@ -986,7 +1015,7 @@ Shared instructions for any AI coding agent/harness ({', '.join(cfg.get('harness
 1. **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive or irreversible actions).
 2. **Read-only analysis**: if the user asks only to analyze/verify without modifications, remain strictly read-only.
 3. **Automatic backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason "<reason>"`.
-4. **Never use inline scripts — Engineered scripts in `.harnkit/tmp/`**: always create temporary scripts in `.harnkit/tmp/` (parameterized, reusable, with `--help`/`Get-Help`) and promote useful ones to `scripts/` at session end.
+4. **Never use inline scripts — Engineered scripts in `{tmp_slash}`**: always create temporary scripts in `{tmp_slash}` (parameterized, reusable, with `--help`/`Get-Help`) and promote useful ones to `scripts/` at session end.
 5. **Consult `docs/` before acting**: read relevant project documentation before modifying code or configurations.
 6. **Update `docs/` after discoveries**: keep project documentation aligned using the structured templates.
 7. **Never infer**: report only verified facts; explicitly label any hypothesis as inferred.
@@ -1006,7 +1035,7 @@ Istruzioni condivise per qualsiasi AI coding agent/harness ({', '.join(cfg.get('
 1. **Correggi sempre i problemi rilevati**: quando individui bug, inconsistenze, duplicati, riferimenti obsoleti o gap tecnici verificati, correggili direttamente invece di limitarti a segnalarli (chiedi conferma solo per azioni distruttive o irreversibili).
 2. **Analisi esplicita**: se l'utente chiede solo di analizzare/verificare senza modifiche, resta in sola lettura.
 3. **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason "<motivo>"`.
-4. **Mai scripting inline — Script ingegnerizzati in `.harnkit/tmp/`**: crea sempre script temporanei in `.harnkit/tmp/` (parametrici, riutilizzabili, con `--help`/`Get-Help`) e promuovi quelli utili in `scripts/` a fine sessione.
+4. **Mai scripting inline — Script ingegnerizzati in `{tmp_slash}`**: crea sempre script temporanei in `{tmp_slash}` (parametrici, riutilizzabili, con `--help`/`Get-Help`) e promuovi quelli utili in `scripts/` a fine sessione.
 5. **Consultare `docs/` prima di operare**: leggere la documentazione di progetto pertinente prima di modificare codice o configurazioni.
 6. **Aggiornare `docs/` dopo scoperte**: mantenere allineata la documentazione di progetto seguendo i template strutturati.
 7. **Mai inferire**: solo fatti verificati, dichiarare ipotesi come tali.
@@ -1166,9 +1195,16 @@ def apply_to_project(project: Path, cfg: dict[str, Any], dry_run: bool = False) 
     if cfg.get("enable_ltm", True):
         setup_ltm(project, dry_run=dry_run)
 
+    tmp_dir = normalize_tmp_dir(cfg.get("tmp_dir"))
+    cfg["tmp_dir"] = tmp_dir
+    if not dry_run:
+        (project / tmp_dir).mkdir(parents=True, exist_ok=True)
+        old_hk_tmp = project / HARNKIT_DIR / "tmp"
+        if tmp_dir == "tmp" and old_hk_tmp.is_dir() and not any(old_hk_tmp.iterdir()):
+            old_hk_tmp.rmdir()
     scaffolded_docs = scaffold_enterprise_docs(project, dry_run=dry_run) if cfg.get("enable_enterprise_docs", True) else []
     backup_script = install_backup_script(project, dry_run=dry_run)
-    patch_gitignore(project, dry_run=dry_run)
+    patch_gitignore(project, tmp_dir=tmp_dir, dry_run=dry_run)
     write_cross_harness_instructions(project, cfg, dry_run=dry_run)
     mcp_updated = write_mcp_config(project, cfg, dry_run=dry_run)
     team_tools = install_team_mcp_tools(project, cfg, dry_run=dry_run)
@@ -1243,6 +1279,7 @@ def main() -> int:
     parser.add_argument("--cleanup-legacy", action="store_true", help="Remove legacy rule files after migrating to docs/migrated/")
     parser.add_argument("--no-backup", action="store_true", help="Skip pre-migration backup in .ai-kit-backup/")
     parser.add_argument("--backup-location", choices=["global", "local"], default=None, help="Where scripts/backup.py stores backups (global=~/.ai-kit-backups or local=.ai-kit-backup)")
+    parser.add_argument("--tmp-dir", default=None, help="Relative folder for temporary engineered scripts (default: tmp)")
     parser.add_argument("--profile", choices=["minimal", "standard", "enterprise"], default=None, help="Onboarding preset profile")
     parser.add_argument("--lang", choices=["auto", "en", "it"], default=None, help="Preferred CLI language (auto=OS locale, en, it)")
     parser.add_argument("--log-retention-days", type=int, default=None, help="NDJSON log retention days before purge (default: 7, 0=disable)")
@@ -1276,6 +1313,8 @@ def main() -> int:
             cfg["create_backup"] = False
         if args.backup_location:
             cfg["backup_location"] = args.backup_location
+        if args.tmp_dir is not None:
+            cfg["tmp_dir"] = normalize_tmp_dir(args.tmp_dir)
         if args.lang:
             cfg["language"] = args.lang
         if args.log_retention_days is not None:

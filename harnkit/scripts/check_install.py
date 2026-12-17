@@ -226,17 +226,28 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         ok = rc == 0 and data.get("action") == "check_old"
         results.append(check_item("project_backup_checkold", ok, "check_old OK" if ok else (err or out)))
 
+    tmp_dir = "tmp"
+    cfg_path = project / ".harnkit" / "config.json"
+    if cfg_path.is_file():
+        try:
+            cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(cfg_data, dict) and isinstance(cfg_data.get("tmp_dir"), str) and cfg_data["tmp_dir"].strip():
+                tmp_dir = cfg_data["tmp_dir"].strip().replace("\\", "/").strip("/")
+        except json.JSONDecodeError:
+            pass
+    tmp_rule = f"{tmp_dir}/"
+
     gitignore = project / ".gitignore"
     if gitignore.is_file():
         gi_text = gitignore.read_text(encoding="utf-8", errors="replace")
-        has_new = ".harnkit/ltm/store/*.jsonl" in gi_text and ".harnkit/tmp/" in gi_text
+        has_new = ".harnkit/ltm/store/*.jsonl" in gi_text and tmp_rule in gi_text
         has_leg = "ltm/store/*.jsonl" in gi_text and "tmp/" in gi_text
         has_ltm = has_new or (has_leg and not (project / ".harnkit").is_dir())
         results.append(
             check_item(
                 "project_gitignore",
                 has_ltm,
-                ".harnkit/ltm/ and .harnkit/tmp/ ignored" if has_new else ("ltm/ and tmp/ ignored" if has_ltm else "missing .harnkit/ltm/ or .harnkit/tmp/ ignore rules"),
+                f".harnkit/ltm/ and {tmp_rule} ignored" if has_new else ("ltm/ and tmp/ ignored" if has_ltm else f"missing .harnkit/ltm/ or {tmp_rule} ignore rules"),
             )
         )
     else:
