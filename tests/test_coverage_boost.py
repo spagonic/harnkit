@@ -503,6 +503,27 @@ class TestWebDomainApis(unittest.TestCase):
             self.assertEqual(self.ui_mod.main(), 0)
         self.assertTrue(out_ui.is_file())
 
+        # Already-running console reuse & ?tab= deep link
+        srv2 = ThreadingHTTPServer(("127.0.0.1", 0), self.ui_mod.make_handler(ui_ctx, init_tab="overview"))
+        port2 = srv2.server_address[1]
+        threading.Thread(target=srv2.serve_forever, daemon=True).start()
+        try:
+            st, page = _http_req(f"http://127.0.0.1:{port2}/?tab=backup")
+            self.assertEqual(st, 200)
+            self.assertIn('"backup"', page["raw"])
+            self.assertEqual(self.ui_mod._probe_running_console(port2, self.proj), "same")
+            self.assertEqual(self.ui_mod._probe_running_console(port2, self.base), "other_project")
+            out_reuse = io.StringIO()
+            with redirect_stdout(out_reuse):
+                rc = self.ui_mod.main(["--project", str(self.proj), "--tab", "backup", "--port", str(port2), "--no-browser"])
+            self.assertEqual(rc, 0)
+            reused = json.loads(out_reuse.getvalue().strip())
+            self.assertEqual(reused["status"], "reused")
+            self.assertIn("?tab=backup", reused["url"])
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+
 
 class TestCliHelpersBoost(unittest.TestCase):
     def test_ui_progress_spinner_and_bar(self) -> None:
@@ -561,7 +582,7 @@ class TestCliHelpersBoost(unittest.TestCase):
                     self.assertEqual(mod.main(), 0)
                 with mock.patch.object(sys, "argv", ["ai_kit.py", "unknown-cmd-xyz"]), redirect_stderr(io.StringIO()):
                     self.assertEqual(mod.main(), 2)
-                with mock.patch.object(sys, "argv", ["ai_kit.py", "--project", str(proj), "local-doc", "--export-html", str(proj / "x.html")]), redirect_stderr(io.StringIO()):
+                with mock.patch.object(sys, "argv", ["ai_kit.py", "--project", str(proj), "ui", "--tab", "ltm", "--export-html", str(proj / "x.html")]), redirect_stderr(io.StringIO()):
                     self.assertIn(mod.main(), (0, 1, 2))
                 with mock.patch.object(mod, "_run", return_value=0) as mock_run:
                     for cmd_args in (
@@ -579,8 +600,8 @@ class TestCliHelpersBoost(unittest.TestCase):
                         ["--project", str(proj), "telemetry", "--json"],
                         ["--project", str(proj), "ltm", "health"],
                         ["--project", str(proj), "digest"],
-                        ["--project", str(proj), "observability", "--no-browser"],
-                        ["--project", str(proj), "shared-doc", "--no-browser"],
+                        ["--project", str(proj), "ui", "--tab", "observability", "--no-browser"],
+                        ["--project", str(proj), "ui", "--tab", "team", "--no-browser"],
                         ["--project", str(proj), "backup", "--reason=test-eq", "--no-web"],
                     ):
                         with mock.patch.object(sys, "argv", ["ai_kit.py", *cmd_args]):

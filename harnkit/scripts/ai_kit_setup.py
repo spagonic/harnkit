@@ -30,7 +30,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.3.0"
+AI_KIT_VERSION = "1.3.1"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"

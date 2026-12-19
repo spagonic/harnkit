@@ -391,7 +391,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
         cmds = {c["name"] for c in json.loads(help_res.stdout)["commands"]}
-        for expected in ("help", "prereqs", "local-doc", "shared-doc", "version", "update", "backup", "observability", "setup", "doctor", "ci-check", "secret-scan", "digest", "ltm", "mcp-probe", "install-cli"):
+        for expected in ("help", "prereqs", "ui", "version", "update", "backup", "setup", "doctor", "ci-check", "secret-scan", "digest", "ltm", "mcp-probe", "install-cli"):
             self.assertIn(expected, cmds)
 
         with tempfile.TemporaryDirectory(prefix="aikit-cli-") as cli_tmp:
@@ -540,7 +540,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
             ld_html = tmp_path / "ld.html"
             subprocess.run(
-                [sys.executable, str(ai_kit_py), "--project", str(proj), "local-doc", "--export-html", str(ld_html)],
+                [sys.executable, str(ai_kit_py), "--project", str(proj), "ui", "--tab", "ltm", "--export-html", str(ld_html)],
                 capture_output=True, text=True, check=True,
             )
             self.assertTrue(ld_html.is_file())
@@ -599,10 +599,10 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
             obs_html = tmp_path / "obs.html"
             subprocess.run(
-                [sys.executable, str(ai_kit_py), "--project", str(proj), "observability", "--export-html", str(obs_html)],
+                [sys.executable, str(ai_kit_py), "--project", str(proj), "ui", "--tab", "observability", "--export-html", str(obs_html)],
                 capture_output=True, text=True, env=env_log, check=True,
             )
-            self.assertIn("AI-KIT Observability", obs_html.read_text(encoding="utf-8"))
+            self.assertIn("HARNKIT Console", obs_html.read_text(encoding="utf-8"))
 
             from http.server import ThreadingHTTPServer
             if str(ROOT / "harnkit" / "resources") not in sys.path:

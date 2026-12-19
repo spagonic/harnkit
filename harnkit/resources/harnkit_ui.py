@@ -21,7 +21,10 @@ import locale
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -188,7 +191,6 @@ async function loadOverview() {
 document.querySelectorAll('#tabs button').forEach(b => {
   b.addEventListener('click', () => { if (!b.disabled) switchTab(b.dataset.tab); });
 });
-loadOverview();
 switchTab(INIT_TAB);
 </script>
 </body>
@@ -376,9 +378,19 @@ def load_context(
     }
 
 
-def collect_overview(ctx: dict[str, Any]) -> dict[str, Any]:
+_OV_CACHE_TTL_S = 5.0
+
+
+def collect_overview(ctx: dict[str, Any], force: bool = False) -> dict[str, Any]:
+    now = time.monotonic()
+    cached = ctx.get("_ov_cache")
+    if not force and isinstance(cached, tuple) and (now - cached[0]) < _OV_CACHE_TTL_S:
+        return cached[1]
     project_root: Path = ctx["project_root"]
-    out: dict[str, Any] = {"version": ctx.get("version") or detect_version(project_root)}
+    out: dict[str, Any] = {
+        "version": ctx.get("version") or detect_version(project_root),
+        "project_root": str(project_root),
+    }
 
     ltm_mod = ctx.get("ltm_mod")
     if ltm_mod and (ltm_mod._ltm_dir(project_root) / "bin" / "ltm.py").is_file():
@@ -443,6 +455,7 @@ def collect_overview(ctx: dict[str, Any]) -> dict[str, Any]:
     else:
         out["team"] = {"available": False, "detail": "team-memory not configured"}
 
+    ctx["_ov_cache"] = (now, out)
     return out
 
 
@@ -497,7 +510,9 @@ def make_handler(ctx: dict[str, Any], init_tab: str = "overview"):
             lang: str = ctx["lang"]
 
             if path in ("/", "/index.html"):
-                _send_html(self, render_shell(ctx, init_tab=init_tab))
+                req_tab = (qs.get("tab") or [""])[0].strip().lower()
+                eff_tab = req_tab if req_tab in VALID_TABS else init_tab
+                _send_html(self, render_shell(ctx, init_tab=eff_tab))
                 return
             if path == "/api/overview":
                 _send_json(self, 200, collect_overview(ctx))
@@ -579,6 +594,28 @@ def make_handler(ctx: dict[str, Any], init_tab: str = "overview"):
     return UnifiedHandler
 
 
+def _probe_running_console(port: int, project_root: Path, timeout: float = 0.5) -> str:
+    """Check if a HARNKIT Console instance is already listening on 127.0.0.1:<port>."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        if sock.connect_ex(("127.0.0.1", port)) != 0:
+            return "free"
+    url = f"http://127.0.0.1:{port}/api/overview"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if not isinstance(data, dict) or "version" not in data:
+            return "other_service"
+        running_proj = str(data.get("project_root") or "")
+        if running_proj and Path(running_proj).resolve() == project_root.resolve():
+            return "same"
+        return "other_project"
+    except (urllib.error.URLError, json.JSONDecodeError, OSError, ValueError):
+        return "other_service"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="HARNKIT Unified Local Web UI Console.")
     parser.add_argument("--project", default="", help="Project root path (default: cwd)")
@@ -613,10 +650,29 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"exported": str(out_path)}))
         return 0
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(ctx, init_tab=args.tab))
+    if args.port > 0:
+        probe = _probe_running_console(args.port, project_root)
+        if probe == "same":
+            url = f"http://127.0.0.1:{args.port}/" + (f"?tab={urllib.parse.quote(args.tab)}" if args.tab != "overview" else "")
+            print(json.dumps({"status": "reused", "url": url, "tab": args.tab, "version": ctx["version"]}))
+            if not args.no_browser and not os.environ.get("CI"):
+                webbrowser.open(url)
+            return 0
+        if probe in ("other_project", "other_service"):
+            print(f"[INFO] Port {args.port} busy ({probe}); binding to a free local port.", file=sys.stderr)
+            args.port = 0
+
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(ctx, init_tab=args.tab))
+    except OSError:
+        if args.port <= 0:
+            raise
+        print(f"[INFO] Port {args.port} busy; binding to a free local port.", file=sys.stderr)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(ctx, init_tab=args.tab))
+
     port = server.server_address[1]
-    url = f"http://127.0.0.1:{port}/"
-    print(f"HARNKIT Console running at {url} (tab={args.tab}, Ctrl+C to stop)")
+    url = f"http://127.0.0.1:{port}/" + (f"?tab={urllib.parse.quote(args.tab)}" if args.tab != "overview" else "")
+    print(f"HARNKIT Console v{ctx['version']} running at {url} (tab={args.tab}, Ctrl+C to stop)")
     if not args.no_browser and not os.environ.get("CI"):
         webbrowser.open(url)
     try:

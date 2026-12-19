@@ -375,9 +375,17 @@ function filtered() {
     return [l.script, l.project, (l.argv||[]).join(' '), l.error || '', l.timestamp, l._file || ''].join(' ').toLowerCase().includes(q);
   });
 }
+const MAX_RENDER_ROWS = 200;
+document.getElementById('rows').addEventListener('change', (ev) => {
+  const el = ev.target;
+  if (el && el.classList && el.classList.contains('row-chk')) {
+    toggleOne(el.getAttribute('data-key') || '', el.checked);
+  }
+});
 function render() {
   const list = filtered();
-  document.getElementById('rows').innerHTML = list.map(l => {
+  const shown = list.slice(0, MAX_RENDER_ROWS);
+  document.getElementById('rows').innerHTML = shown.map(l => {
     const key = l._key || String(l._idx);
     const chk = SELECTED.has(key) ? 'checked' : '';
     const args = (l.argv || []).join(' ');
@@ -391,12 +399,9 @@ function render() {
       <td><div class="mono">${esc(l.project || '')}</div><div class="mono">${esc(args)}</div>${err}</td>
     </tr>`;
   }).join('');
-  document.querySelectorAll('#rows .row-chk').forEach(el => {
-    el.addEventListener('change', () => toggleOne(el.getAttribute('data-key') || '', el.checked));
-  });
   const errs = list.filter(l => l.status === 'error').length;
   const avg = list.length ? (list.reduce((a, b) => a + (b.duration_ms || 0), 0) / list.length) : 0;
-  document.getElementById('st-total').textContent = list.length;
+  document.getElementById('st-total').textContent = list.length > MAX_RENDER_ROWS ? `${MAX_RENDER_ROWS}/${list.length}` : list.length;
   document.getElementById('st-err').textContent = errs;
   document.getElementById('st-avg').textContent = avg.toFixed(1) + ' ms';
   document.getElementById('st-files').textContent = FILE_COUNT;

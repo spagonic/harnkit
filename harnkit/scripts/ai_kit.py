@@ -49,13 +49,10 @@ COMMANDS_EN: list[tuple[str, str]] = [
     ("help", "List available commands and options"),
     ("prereqs", "Pre-check OS prerequisites and install guide (prereq_check.py)"),
     ("ui", "Launch unified HARNKIT Console Web UI (--tab overview|ltm|backup|observability|team)"),
-    ("local-doc", "Launch LTM local memory panel in HARNKIT Console (alias for `ui --tab ltm`)"),
-    ("shared-doc", "Launch Team Docs panel in HARNKIT Console (alias for `ui --tab team`)"),
     ("version", "Show global, workspace, and remote versions (read-only)"),
     ("projects", "List all registered HARNKIT projects & versions, auto-pruning deleted ones"),
     ("update", "Apply updates to global skills and workspace(s) (--all, --scan-dir, --projects, --wizard-mode)"),
-    ("backup", "Create backup (if --reason) and launch Backup panel in HARNKIT Console"),
-    ("observability", "Launch Observability panel in HARNKIT Console to search/filter/purge JSONL logs"),
+    ("backup", "Manage project backups via CLI (--reason, --list, --check-old, --prune)"),
     ("setup", "Run project setup/migration wizard (ai_kit_setup.py)"),
     ("doctor", "Full health check for global skills, project, LTM & MCP (check_install.py)"),
     ("ci-check", "CI/PR gate: strict check + org policy (.harnkit/policy.json) + secret scan"),
@@ -75,13 +72,10 @@ COMMANDS_IT: list[tuple[str, str]] = [
     ("help", "Elenca comandi disponibili e parametri"),
     ("prereqs", "Pre-check prerequisiti di sistema e guida installazione (prereq_check.py)"),
     ("ui", "Avvia Web UI unificata HARNKIT Console (--tab overview|ltm|backup|observability|team)"),
-    ("local-doc", "Avvia pannello LTM nella HARNKIT Console (alias di `ui --tab ltm`)"),
-    ("shared-doc", "Avvia pannello Team Docs nella HARNKIT Console (alias di `ui --tab team`)"),
     ("version", "Mostra versione globale, workspace e remota (sola lettura)"),
     ("projects", "Elenca tutti i progetti HARNKIT registrati con versioni e auto-pulizia eliminati"),
     ("update", "Applica aggiornamenti a skill globali e workspace (--all, --scan-dir, --projects, --wizard-mode)"),
-    ("backup", "Esegue backup (se --reason) e apre pannello Backup nella HARNKIT Console"),
-    ("observability", "Apre pannello Observability nella HARNKIT Console per log JSONL"),
+    ("backup", "Gestisce backup da CLI (--reason, --list, --check-old, --prune)"),
     ("setup", "Avvia wizard setup/migrazione progetto (ai_kit_setup.py)"),
     ("doctor", "Diagnostica completa skill globali, progetto, LTM e MCP (check_install.py)"),
     ("ci-check", "Gate CI/PR: verifica strict + org policy (.harnkit/policy.json) + secret scan"),
@@ -420,11 +414,9 @@ def print_help(as_json: bool = False, lang: str = "en") -> int:
     print("\nOpzioni globali: --project <path>  --lang <auto|en|it>  --version" if lang == "it" else "\nGlobal options: --project <path>  --lang <auto|en|it>  --version")
     print("Esempi:" if lang == "it" else "Examples:")
     print("  harnkit ui")
-    print("  harnkit ui --tab backup")
-    print("  harnkit local-doc")
-    print("  harnkit shared-doc --pull")
+    print("  harnkit ui --tab observability")
     print("  harnkit version")
-    print("  harnkit update --scan-dir ~/projects")
+    print("  harnkit update --all")
     print("  harnkit backup --reason \"pre-refactor\"")
     return 0
 
@@ -474,34 +466,6 @@ def main(argv: list[str] | None = None) -> int:
             ui_args = ["--project", str(proj), *ui_args]
         return _run([sys.executable, str(ui_py), *ui_args], cwd=proj, lang=lang)
 
-    if cmd == "local-doc":
-        if not _require_project(cmd, proj, lang):
-            return 2
-        if "--export-html" in rest:
-            ltm_web = next((p for p in (proj / ".harnkit" / "ltm" / "bin" / "ltm_web.py", proj / "ltm" / "bin" / "ltm_web.py", RESOURCES_DIR / "ltm_web.py") if p.is_file()), None)
-            if not ltm_web:
-                print(f"[ERR] {proj / '.harnkit' / 'ltm' / 'bin' / 'ltm_web.py'} non trovato. Esegui prima `/harnkit setup`.", file=sys.stderr)
-                return 1
-            lw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
-            return _run([sys.executable, str(ltm_web), *lw_args], cwd=proj, lang=lang)
-        ui_py = next((p for p in (proj / ".harnkit" / "scripts" / "harnkit_ui.py", RESOURCES_DIR / "harnkit_ui.py") if p.is_file()), RESOURCES_DIR / "harnkit_ui.py")
-        ui_args = ["--project", str(proj), "--tab", "ltm", *(list(rest) if "--lang" in rest else ["--lang", lang, *rest])]
-        return _run([sys.executable, str(ui_py), *ui_args], cwd=proj, lang=lang)
-
-    if cmd == "shared-doc":
-        if not _require_project(cmd, proj, lang):
-            return 2
-        if "--export-html" in rest or "--digest" in rest or "--pull" in rest:
-            team_web = SKILL_ROOT.parent / "team-memory-mcp" / "team_web.py"
-            if not team_web.is_file():
-                print(f"[ERR] {team_web} non trovato.", file=sys.stderr)
-                return 1
-            tw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
-            return _run([sys.executable, str(team_web), "--project", str(proj), *tw_args], cwd=proj, lang=lang)
-        ui_py = next((p for p in (proj / ".harnkit" / "scripts" / "harnkit_ui.py", RESOURCES_DIR / "harnkit_ui.py") if p.is_file()), RESOURCES_DIR / "harnkit_ui.py")
-        ui_args = ["--project", str(proj), "--tab", "team", *(list(rest) if "--lang" in rest else ["--lang", lang, *rest])]
-        return _run([sys.executable, str(ui_py), *ui_args], cwd=proj, lang=lang)
-
     if cmd == "version":
         self_update = SCRIPTS_DIR / "self_update.py"
         args = [a for a in rest if a != "--apply"]
@@ -536,36 +500,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "backup":
         bk_py = next((p for p in (proj / ".harnkit" / "scripts" / "backup.py", proj / "scripts" / "backup.py", RESOURCES_DIR / "backup.py") if p.is_file()), RESOURCES_DIR / "backup.py")
-        bk_web = next((p for p in (proj / ".harnkit" / "scripts" / "backup_web.py", proj / "scripts" / "backup_web.py", RESOURCES_DIR / "backup_web.py") if p.is_file()), RESOURCES_DIR / "backup_web.py")
-
-        no_web = "--no-web" in rest
-        web_args = [a for a in rest if a != "--no-web"]
-        reason = ""
-        if "--reason" in web_args:
-            idx = web_args.index("--reason")
-            if idx + 1 < len(web_args):
-                reason = web_args[idx + 1]
-                web_args = web_args[:idx] + web_args[idx + 2:]
-            else:
-                web_args = web_args[:idx]
-        else:
-            for i, wa in enumerate(list(web_args)):
-                if wa.startswith("--reason="):
-                    reason = wa.split("=", 1)[1]
-                    web_args = web_args[:i] + web_args[i + 1:]
-                    break
-
-        if reason or no_web:
-            if not _require_project(cmd, proj, lang):
-                return 2
-            bk_cmd = [sys.executable, str(bk_py), "--project", str(proj)]
-            if reason:
-                bk_cmd += ["--reason", reason]
-            rc = _run(bk_cmd, cwd=proj, lang=lang)
-            if rc != 0 or no_web:
-                return rc
-        bw_args = list(web_args) if "--lang" in web_args else ["--lang", lang, *web_args]
-        return _run([sys.executable, str(bk_web), "--project", str(proj), *bw_args], cwd=proj, lang=lang)
+        if "--export-html" in rest:
+            bk_web = next((p for p in (proj / ".harnkit" / "scripts" / "backup_web.py", proj / "scripts" / "backup_web.py", RESOURCES_DIR / "backup_web.py") if p.is_file()), RESOURCES_DIR / "backup_web.py")
+            bw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
+            return _run([sys.executable, str(bk_web), "--project", str(proj), *bw_args], cwd=proj, lang=lang)
+        cli_args = [a for a in rest if a != "--no-web"]
+        if not _require_project(cmd, proj, lang):
+            return 2
+        if not cli_args:
+            print("[INFO] Gestione backup da browser: `harnkit ui --tab backup`" if lang == "it" else "[INFO] Browser backup UI: `harnkit ui --tab backup`")
+            return _run([sys.executable, str(bk_py), "--project", str(proj), "--list"], cwd=proj, lang=lang)
+        bk_cmd = [sys.executable, str(bk_py), *([] if "--project" in cli_args else ["--project", str(proj)]), *cli_args]
+        return _run(bk_cmd, cwd=proj, lang=lang)
 
     if cmd == "setup":
         setup_py = SCRIPTS_DIR / "ai_kit_setup.py"
@@ -664,11 +610,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "telemetry":
         if "--web" in rest:
-            obs_web = next((p for p in (proj / ".harnkit" / "scripts" / "observability_web.py", proj / "scripts" / "observability_web.py", RESOURCES_DIR / "observability_web.py") if p.is_file()), RESOURCES_DIR / "observability_web.py")
+            ui_py = next((p for p in (proj / ".harnkit" / "scripts" / "harnkit_ui.py", RESOURCES_DIR / "harnkit_ui.py") if p.is_file()), RESOURCES_DIR / "harnkit_ui.py")
             w_args = [a for a in rest if a != "--web"]
             if "--lang" not in w_args:
                 w_args = ["--lang", lang, *w_args]
-            return _run([sys.executable, str(obs_web), *w_args], cwd=proj, lang=lang)
+            return _run([sys.executable, str(ui_py), "--project", str(proj), "--tab", "observability", *w_args], cwd=proj, lang=lang)
         tel_py = next((p for p in (proj / ".harnkit" / "scripts" / "transcript_telemetry.py", proj / "scripts" / "transcript_telemetry.py", RESOURCES_DIR / "transcript_telemetry.py") if p.is_file()), RESOURCES_DIR / "transcript_telemetry.py")
         return _run([sys.executable, str(tel_py), *rest], cwd=proj, lang=lang)
 
@@ -738,11 +684,6 @@ def main(argv: list[str] | None = None) -> int:
         hooks_py = SCRIPTS_DIR / "hooks_mgr.py"
         h_args = list(rest) if "--project" in rest else [*rest, "--project", str(proj)]
         return _run([sys.executable, str(hooks_py), *h_args], cwd=proj, lang=lang)
-
-    if cmd == "observability":
-        obs_web = next((p for p in (proj / ".harnkit" / "scripts" / "observability_web.py", proj / "scripts" / "observability_web.py", RESOURCES_DIR / "observability_web.py") if p.is_file()), RESOURCES_DIR / "observability_web.py")
-        ow_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
-        return _run([sys.executable, str(obs_web), *ow_args], cwd=proj, lang=lang)
 
     print(f"[ERR] Comando sconosciuto: {cmd}\n", file=sys.stderr)
     print_help(lang=lang)
