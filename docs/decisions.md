@@ -79,3 +79,14 @@ Registro condiviso delle decisioni architetturali e tecniche.
 - **Contesto**: Con ADR-0005 era stato spostato anche `tmp/` in `.harnkit/tmp/`, ma gli script temporanei one-shot (e la loro promozione in `scripts/`) appartengono al flusso operativo del progetto, non al runtime distribuito di HARNKIT. Inoltre `ai_kit_setup.py` riscriveva `in \`tmp/\`` fuori dal blocco `AI-KIT:START...END` e cancellava `project/tmp/` se vuota.
 - **Decisione**: Ripristinare `DEFAULT_TMP_DIR = "tmp"` (configurabile via `--tmp-dir` / `.harnkit/config.json` con validazione anti path-traversal), rimuovere la riscrittura fuori `AI-KIT:START...END` e la cancellazione di `project/tmp/`, e aggiungere auto-healing in `ai_kit_setup.py` per migrare `.harnkit/tmp` -> `tmp` e ripristinare `AGENTS.md`/`.gitignore` sui progetti `v1.2.6`.
 - **Conseguenze**: Netta separazione tra runtime HARNKIT (`.harnkit/`) e scratch/promozione di progetto (`tmp/` -> `scripts/`), senza configurazioni manuali per progetto.
+
+
+## ADR — Unified Local Web UI Server (`harnkit_ui.py`) (2026-12-19)
+
+- **Decision:** Replace the 4 duplicated standalone HTTP servers (`ltm_web.py`, `backup_web.py`, `observability_web.py`, `team_web.py`) with a single unified loopback server (`harnkit/resources/harnkit_ui.py`, CLI `harnkit ui [--tab overview|ltm|backup|observability|team]`).
+- **Context:** Keeping 4 copies of `ThreadingHTTPServer`, `Host`/`Origin`/`Referer`/`Content-Type` checks, `_drain_small_body()`, and security headers caused drift, port conflicts, and unnecessary test duplication.
+- **Consequences:**
+  - Single security boundary (`127.0.0.1`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, 2 MB body cap).
+  - Domain modules expose pure `handle_get(path, qs, ctx)` / `handle_post(path, body, ctx)` APIs; `team_web.py` remains optional.
+  - Breaking change for direct standalone server callers; CLI aliases (`local-doc`, `shared-doc`, `backup`, `observability`) now route to `harnkit_ui.py`.
+  - `AI-KIT` itself migrated from legacy `scripts/` + `ltm/` layout to `.harnkit/` (9 duplicate copies removed).

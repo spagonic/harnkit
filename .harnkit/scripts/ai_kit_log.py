@@ -19,6 +19,7 @@ Usage in any script:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -30,11 +31,25 @@ from pathlib import Path
 from typing import Callable
 
 DEFAULT_RETENTION_DAYS = 7
-MAX_LOG_BYTES = int(os.environ.get("AI_KIT_LOG_MAX_MB", "10") or "10") * 1024 * 1024
+def _parse_max_log_bytes() -> int:
+    try:
+        return max(0, int(os.environ.get("AI_KIT_LOG_MAX_MB", "10") or "10")) * 1024 * 1024
+    except ValueError:
+        return 10 * 1024 * 1024
+
+
+MAX_LOG_BYTES = _parse_max_log_bytes()
 _SECRET_RE = re.compile(
-    r"(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9\-_]{16,}|AIza[0-9A-Za-z\-_]{20,}|xox[baprs]-[0-9A-Za-z\-]{10,})"
+    r"(?:-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"
+    r"|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9\-_]{16,}"
+    r"|AKIA[0-9A-Z]{16}|sk_(?:live|test)_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9\-_]{16,}"
+    r"|AIza[0-9A-Za-z\-_]{20,}|xox[baprs]-[0-9A-Za-z\-]{10,}"
+    r"|SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{20,}|npm_[A-Za-z0-9]{24,}|pypi-[A-Za-z0-9_\-]{30,}"
+    r"|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"
+    r"|(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss)://[^/\s:@]+:[^/\s@]+@[^\s]+"
+    r"|(?i:Bearer\s+[A-Za-z0-9\-_\.=]{20,}))"
 )
-_SENSITIVE_FLAGS = ("--token", "--password", "--secret", "--api-key")
+_SENSITIVE_FLAGS = ("--token", "--password", "--passwd", "--pwd", "--secret", "--api-key", "--api_key", "--apikey", "--auth-token", "--access-token")
 _DAILY_FILE_RE = re.compile(r"^ai-kit-(\d{4}-\d{2}-\d{2})(?:\.\d+)?\.jsonl$")
 _PURGED_DATE: str = ""
 
@@ -66,14 +81,15 @@ def get_retention_days(project: Path | None = None) -> int:
         except ValueError:
             pass
     base = project or Path.cwd()
-    cfg_path = base / ".ai-kit.json"
-    if cfg_path.is_file():
-        try:
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and "log_retention_days" in data:
-                return max(0, int(data["log_retention_days"]))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            pass
+    for rel in (".harnkit/config.json", ".ai-kit.json"):
+        cfg_path = base / rel
+        if cfg_path.is_file():
+            try:
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and "log_retention_days" in data:
+                    return max(0, int(data["log_retention_days"]))
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                pass
     return DEFAULT_RETENTION_DAYS
 
 
@@ -110,7 +126,7 @@ def purge_old_logs(
     for item in sorted(target_dir.iterdir()):
         if not item.is_file():
             continue
-        if not (item.name.startswith("ai-kit") and (item.name.endswith(".jsonl") or ".jsonl." in item.name)):
+        if not (item.name.startswith("ai-kit") and not item.name.endswith(".lock") and (item.name.endswith(".jsonl") or ".jsonl." in item.name)):
             continue
         m = _DAILY_FILE_RE.match(item.name)
         is_expired = False
@@ -156,26 +172,69 @@ def redact_argv(argv: list[str]) -> list[str]:
     return out
 
 
+@contextlib.contextmanager
+def _log_lock(log_path: Path, timeout: float = 3.0):
+    """Best-effort cross-OS advisory lock for concurrent NDJSON log writes/rotation."""
+    lock_path = log_path.with_name(f"{log_path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+", encoding="utf-8")
+    locked = False
+    deadline = time.monotonic() + timeout
+    try:
+        while not locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.03)
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fh.close()
+
+
 def emit_event(record: dict) -> None:
     global _PURGED_DATE
     if os.environ.get("AI_KIT_LOG_DISABLE", "").strip() == "1":
         return
     now = dt.datetime.now(dt.timezone.utc)
     log_path = default_log_file(now=now)
+    line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        _rotate_if_oversized(log_path)
-        line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        with _log_lock(log_path):
+            _rotate_if_oversized(log_path)
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
         today_str = now.strftime("%Y-%m-%d")
         if _PURGED_DATE != today_str and not os.environ.get("AI_KIT_LOG_FILE", "").strip():
             _PURGED_DATE = today_str
             purge_old_logs(log_dir=log_path.parent, now=now)
-        if os.environ.get("AI_KIT_LOG_STDERR", "").strip() == "1":
-            sys.stderr.write(line + "\n")
     except OSError:
         pass
+    if os.environ.get("AI_KIT_LOG_STDERR", "").strip() == "1":
+        try:
+            sys.stderr.write(line + "\n")
+        except (OSError, UnicodeEncodeError):
+            pass
 
 
 def run_logged(script_name: str, main_fn: Callable[[], int | None], project: str = "") -> int:
@@ -198,6 +257,11 @@ def run_logged(script_name: str, main_fn: Callable[[], int | None], project: str
             status = "interrupted"
         elif exit_code != 0:
             status = "error"
+            if code is not None and not isinstance(code, int):
+                try:
+                    sys.stderr.write(f"{code}\n")
+                except (OSError, UnicodeEncodeError):
+                    pass
     except Exception as exc:
         exit_code = 1
         status = "error"
@@ -218,6 +282,6 @@ def run_logged(script_name: str, main_fn: Callable[[], int | None], project: str
             "status": status,
         }
         if err_msg:
-            rec["error"] = err_msg
+            rec["error"] = _SECRET_RE.sub("[REDACTED]", err_msg)
         emit_event(rec)
     return exit_code

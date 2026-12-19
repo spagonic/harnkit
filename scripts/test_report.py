@@ -21,12 +21,13 @@ import platform
 import subprocess
 import sys
 import time
+import traceback
 import unittest
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-REPORTS_DIR = ROOT / "ltm" / "reports"
+REPORTS_DIR = ROOT / ".harnkit" / "ltm" / "reports"
 
 TEST_DESCRIPTIONS: dict[str, str] = {
     "test_01_setup_idempotent_team_mcp_and_drift": "Setup idempotente su progetto, generazione .mcp.json e rilevamento drift",
@@ -46,6 +47,7 @@ TEST_DESCRIPTIONS: dict[str, str] = {
     "test_harnkit_rename_banner_and_cli_shims": "Rename HARNKIT: shim CLI harnkit/ai-kit, notice legacy alias e rename_banner in self_update",
     "test_mcp_probe_and_windows_utf8_stdio": "Probe MCP (Path import) e encoding UTF-8 stdio su Windows/cp1252 per team_recall",
     "test_project_registry_projects_cmd_and_auto_prune": "Registro globale progetti (~/.harnkit-projects.json), comando projects, update --all e auto-prune",
+    "test_enterprise_consumer_hardening": "Hardening consumer enterprise: secret_guard --pii/patterns, CSRF/Origin/CT su 4 Web UI, hooks fail-closed/hooksPath e file locking",
 }
 
 
@@ -78,37 +80,53 @@ class RecordingTestResult(unittest.TestResult):
 
     def addFailure(self, test: unittest.TestCase, err: Any) -> None:
         super().addFailure(test, err)
-        self._record(test, "FAIL", self._exc_info_to_string(err, test))
+        self._record(test, "FAIL", "".join(traceback.format_exception(*err)))
 
     def addError(self, test: unittest.TestCase, err: Any) -> None:
         super().addError(test, err)
-        self._record(test, "ERROR", self._exc_info_to_string(err, test))
+        self._record(test, "ERROR", "".join(traceback.format_exception(*err)))
 
     def addSkip(self, test: unittest.TestCase, reason: str) -> None:
         super().addSkip(test, reason)
         self._record(test, "SKIP", reason)
 
 
-def _run_step(name: str, cmd: list[str]) -> dict[str, Any]:
+def _run_step(name: str, cmd: list[str], timeout: int = 120) -> dict[str, Any]:
     t0 = time.perf_counter()
     env = {**os.environ, "AI_KIT_LOG_DISABLE": "1"}
-    proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        rc = proc.returncode
+        out = (proc.stdout or "").strip()
+        err = (proc.stderr or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        rc = 124 if isinstance(exc, subprocess.TimeoutExpired) else 127
+        out, err = "", str(exc)
     ms = round((time.perf_counter() - t0) * 1000, 1)
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
+    combined = f"{out}\n{err}".strip() if (rc != 0 and out and err) else (out or err)
     return {
         "name": name,
         "command": " ".join(cmd),
-        "status": "PASS" if proc.returncode == 0 else "FAIL",
-        "exit_code": proc.returncode,
+        "status": "PASS" if rc == 0 else "FAIL",
+        "exit_code": rc,
         "duration_ms": ms,
-        "output": out or err,
+        "output": combined,
     }
 
 
 def _render_markdown(report: dict[str, Any]) -> str:
     lines: list[str] = [
-        f"# AI-KIT Automated Test Report",
+        "# AI-KIT Automated Test Report",
         "",
         f"- **Timestamp (UTC):** `{report['timestamp_utc']}`",
         f"- **OS / Python:** `{report['os']}` / `Python {report['python']}`",
@@ -146,7 +164,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
 def run_full_report(write_files: bool = True) -> dict[str, Any]:
     gates = [
         _run_step("verify_ai_kit.py", [sys.executable, str(ROOT / "scripts" / "verify_ai_kit.py")]),
-        _run_step("ltm.py selftest", [sys.executable, str(ROOT / "ltm" / "bin" / "ltm.py"), "selftest"]),
+        _run_step("ltm.py selftest", [sys.executable, str(ROOT / "harnkit" / "resources" / "ltm.py"), "selftest"]),
         _run_step("team-memory server.py --selftest", [sys.executable, str(ROOT / "team-memory-mcp" / "server.py"), "--selftest"]),
     ]
 
@@ -160,7 +178,17 @@ def run_full_report(write_files: bool = True) -> dict[str, Any]:
     passed = sum(1 for r in result.records if r["status"] == "PASS")
     failed = sum(1 for r in result.records if r["status"] in ("FAIL", "ERROR"))
     skipped = sum(1 for r in result.records if r["status"] == "SKIP")
-    overall = "PASS" if (failed == 0 and all(g["status"] == "PASS" for g in gates)) else "FAIL"
+    overall = (
+        "PASS"
+        if (
+            failed == 0
+            and result.wasSuccessful()
+            and not loader.errors
+            and len(result.records) > 0
+            and all(g["status"] == "PASS" for g in gates)
+        )
+        else "FAIL"
+    )
 
     now = dt.datetime.now(dt.timezone.utc)
     report: dict[str, Any] = {
@@ -200,7 +228,7 @@ def run_full_report(write_files: bool = True) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run full AI-KIT tests and generate automatic Markdown/JSON report.")
     parser.add_argument("--json", action="store_true", help="Print JSON report to stdout")
-    parser.add_argument("--no-write", action="store_true", help="Do not write files to ltm/reports/")
+    parser.add_argument("--no-write", action="store_true", help="Do not write files to .harnkit/ltm/reports/")
     args = parser.parse_args(argv)
 
     rep = run_full_report(write_files=not args.no_write)
@@ -215,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     try:
-        log_dir = Path(__file__).resolve().parent
+        log_dir = ROOT / "harnkit" / "resources"
         if str(log_dir) not in sys.path:
             sys.path.insert(0, str(log_dir))
         from ai_kit_log import run_logged  # noqa: WPS433

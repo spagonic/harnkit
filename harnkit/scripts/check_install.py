@@ -85,8 +85,8 @@ def run_cmd(cmd: list[str], cwd: Path | None = None, timeout: int = 30) -> tuple
             timeout=timeout,
             check=False,
         )
-    except subprocess.TimeoutExpired:
-        return 124, "", f"timeout after {timeout}s: {' '.join(cmd)}"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 124 if isinstance(exc, subprocess.TimeoutExpired) else 127, "", str(exc)
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
@@ -173,12 +173,14 @@ def check_mcp(mcp_server: Path | None) -> list[dict[str, Any]]:
 
 
 def _hk_path(project: Path, new_rel: str, legacy_rel: str) -> Path:
-    """Return .harnkit/... path if present (or if .harnkit/ exists), else legacy root path."""
+    """Return .harnkit/... path if present, else legacy root path if present, else .harnkit/... target."""
     new_p = project / new_rel
-    if new_p.exists() or (project / ".harnkit").is_dir():
+    if new_p.exists():
         return new_p
     leg_p = project / legacy_rel
-    return leg_p if leg_p.exists() else new_p
+    if leg_p.exists():
+        return leg_p
+    return new_p
 
 
 def check_project(project: Path, skills_root: Path | None = None, strict: bool = False) -> list[dict[str, Any]]:
@@ -232,8 +234,10 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         try:
             cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
             if isinstance(cfg_data, dict) and isinstance(cfg_data.get("tmp_dir"), str) and cfg_data["tmp_dir"].strip():
-                tmp_dir = cfg_data["tmp_dir"].strip().replace("\\", "/").strip("/")
-        except json.JSONDecodeError:
+                cand_tmp = cfg_data["tmp_dir"].strip().replace("\\", "/").strip("/")
+                if cand_tmp and ".." not in cand_tmp.split("/"):
+                    tmp_dir = cand_tmp
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             pass
     tmp_rule = f"{tmp_dir}/"
 
@@ -293,6 +297,7 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         pairs = {
             f"{prefix}ltm/bin/ltm.py": res_dir / "ltm.py",
             f"{prefix}ltm/bin/ltm_web.py": res_dir / "ltm_web.py",
+            f"{prefix}scripts/harnkit_ui.py": res_dir / "harnkit_ui.py",
             f"{prefix}scripts/backup.py": res_dir / "backup.py",
             f"{prefix}scripts/backup_web.py": res_dir / "backup_web.py",
             f"{prefix}scripts/secret_guard.py": res_dir / "secret_guard.py",
@@ -379,13 +384,23 @@ def check_policy_and_secrets(
     policy: dict[str, Any] = {}
     if use_policy and policy_path.is_file():
         try:
-            policy = json.loads(policy_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            loaded = json.loads(policy_path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                return [check_item("org_policy_parse", False, f"invalid {policy_path.name}: expected JSON object")]
+            policy = loaded
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             return [check_item("org_policy_parse", False, f"invalid {policy_path.name}: {exc}")]
 
     if policy:
         ai_cfg_path = _hk_path(project, ".harnkit/config.json", ".ai-kit.json")
-        ai_cfg = json.loads(ai_cfg_path.read_text(encoding="utf-8")) if ai_cfg_path.is_file() else {}
+        ai_cfg: dict[str, Any] = {}
+        if ai_cfg_path.is_file():
+            try:
+                loaded_cfg = json.loads(ai_cfg_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_cfg, dict):
+                    ai_cfg = loaded_cfg
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                ai_cfg = {}
         if policy.get("require_team_mcp"):
             results.append(check_item("policy_team_mcp", bool(ai_cfg.get("enable_team_mcp")), "team-memory-mcp required by policy"))
         if policy.get("require_backup"):
@@ -393,8 +408,28 @@ def check_policy_and_secrets(
             results.append(check_item("policy_backup_script", bk_ok, ".harnkit/scripts/backup.py required by policy"))
         req_docs = policy.get("required_docs") or []
         if req_docs:
-            missing_docs = [d for d in req_docs if not (project / "docs" / d).is_file()]
-            results.append(check_item("policy_required_docs", len(missing_docs) == 0, "all policy docs present" if not missing_docs else f"missing docs: {missing_docs}"))
+            if not isinstance(req_docs, list):
+                results.append(check_item("policy_required_docs", False, "required_docs in policy must be a list"))
+            else:
+                docs_root = (project / "docs").resolve()
+                missing_docs: list[str] = []
+                for d in req_docs:
+                    if not isinstance(d, str) or not d.strip():
+                        missing_docs.append(str(d))
+                        continue
+                    dp = Path(d)
+                    if dp.is_absolute() or ".." in dp.parts:
+                        missing_docs.append(f"{d} (invalid path)")
+                        continue
+                    resolved = (docs_root / dp).resolve()
+                    try:
+                        resolved.relative_to(docs_root)
+                    except ValueError:
+                        missing_docs.append(f"{d} (outside docs/)")
+                        continue
+                    if not resolved.is_file():
+                        missing_docs.append(d)
+                results.append(check_item("policy_required_docs", len(missing_docs) == 0, "all policy docs present" if not missing_docs else f"missing docs: {missing_docs}"))
 
     if scan_secrets or policy.get("block_secrets"):
         sg_path = skills_root / "harnkit" / "resources" / "secret_guard.py"
@@ -407,27 +442,43 @@ def check_policy_and_secrets(
             if targets:
                 rc, out, err = run_cmd([sys.executable, str(sg_path), "--json", *targets], cwd=project)
                 try:
-                    rep = json.loads(out) if out else {"clean": rc == 0, "count": 0}
+                    rep = json.loads(out) if out else {"clean": False, "count": 0}
+                    if not isinstance(rep, dict):
+                        rep = {"clean": False, "count": 0}
                 except json.JSONDecodeError:
-                    rep = {"clean": rc == 0, "count": 0}
-                results.append(
-                    check_item(
-                        "secret_guard_scan",
-                        bool(rep.get("clean")),
-                        "0 secrets/PII detected" if rep.get("clean") else f"{rep.get('count')} potential secret(s) detected",
+                    rep = {"clean": False, "count": 0}
+                if rc not in (0, 1):
+                    detail = err or out or f"secret_guard exit={rc}"
+                    results.append(check_item("secret_guard_scan", False, detail))
+                else:
+                    clean_ok = rc == 0 and bool(rep.get("clean"))
+                    results.append(
+                        check_item(
+                            "secret_guard_scan",
+                            clean_ok,
+                            "0 secrets/PII detected" if clean_ok else f"{rep.get('count', 'unknown')} potential secret(s) detected",
+                        )
                     )
-                )
+        else:
+            results.append(check_item("secret_guard_scan", False, "secret_guard.py not found (fail-closed)"))
     return results
 
 
 def _dir_bytes(path: Path) -> int:
-    if not path.exists():
+    if not path.exists() or path.is_symlink():
         return 0
     if path.is_file():
-        return path.stat().st_size
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
     total = 0
-    for f in path.rglob("*"):
-        if f.is_file():
+    try:
+        items = list(path.rglob("*"))
+    except OSError:
+        return 0
+    for f in items:
+        if not f.is_symlink() and f.is_file():
             try:
                 total += f.stat().st_size
             except OSError:
@@ -487,6 +538,11 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Output JSON report")
     args = parser.parse_args()
 
+    if args.project:
+        args.project = args.project.expanduser().resolve()
+    _reconf = getattr(sys.stdout, "reconfigure", None)
+    if callable(_reconf):
+        _reconf(encoding="utf-8", errors="replace")
     script_path = Path(__file__).resolve()
     skills_root = find_skills_root(args.skills_root)
 

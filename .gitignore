@@ -1,10 +1,17 @@
 # --- ltm-power ---
-ltm/store/*.jsonl
-ltm/runtime/*
-ltm/reports/*
-ltm/snapshots/*
-.ai-kit-backup/
+.harnkit/ltm/store/*.jsonl
+.harnkit/ltm/runtime/*
+.harnkit/ltm/reports/*
+.harnkit/ltm/snapshots/*
+.harnkit/backup/
 tmp/
 __pycache__/
 *.py[cod]
 # --- /ltm-power ---
+
+# Local dev/CI artifacts
+.coverage
+.coverage.*
+.ruff_cache/
+.pytest_cache/
+*.tmp

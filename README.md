@@ -97,14 +97,16 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 
 | Command | Description |
 |---|---|
-| `harnkit help` | List all available commands and flags |
+| `harnkit help` | List all available commands, version, and flags |
+| `harnkit --version` | Print HARNKIT version (`--json` supported) |
 | `harnkit prereqs` | Check OS prerequisites (`Python >= 3.10`, `Git`, `gh`, skills) with install hints |
-| `harnkit local-doc` | Launch LTM local memory & docs Web UI (`ltm_web.py`) |
-| `harnkit shared-doc` | Launch Git-backed shared team docs Web UI (`team_web.py`) |
+| `harnkit ui` | Launch unified **HARNKIT Console** Web UI (`harnkit_ui.py`, tabs: `overview`, `ltm`, `backup`, `observability`, `team`) |
+| `harnkit local-doc` | Open LTM panel in HARNKIT Console (alias for `ui --tab ltm`) |
+| `harnkit shared-doc` | Open Team Docs panel in HARNKIT Console (alias for `ui --tab team`) |
 | `harnkit version` | Show global vs workspace vs remote versions (read-only) |
 | `harnkit update` | Apply updates to global skills & workspace(s) (`--scan-dir`, `--projects`, `--wizard-mode`) |
-| `harnkit backup` | Create backup (if `--reason`) and launch Backup Search & Purge Web UI (`backup_web.py`) |
-| `harnkit observability` | Launch Observability Web UI to search/filter/purge daily NDJSON logs (`--purge-days`, default 7d) |
+| `harnkit backup` | Create backup (if `--reason`) and open Backup panel in HARNKIT Console |
+| `harnkit observability` | Open Observability panel in HARNKIT Console for daily NDJSON logs (`--purge-days`, default 7d) |
 | `harnkit hooks` | Install/status/uninstall Git `pre-commit` (secret scan) & `pre-push` (`ci-check`) hooks |
 | `harnkit setup` | Run setup/migration wizard (`--profile minimal\|standard\|enterprise`) |
 | `harnkit doctor` | Full health check (skills, project, LTM, `.mcp.json`, MCP selftest) |
@@ -143,19 +145,20 @@ harnkit/
 │   │   ├── self_update.py                    # Dual-version GitHub updater + progress bar
 │   │   └── ui_progress.py                    # TTY-safe stderr spinner & percentage progress bar
 │   └── resources/
+│       ├── harnkit_ui.py                     # Unified local Web UI Console (single server, 5 tabs)
 │       ├── backup.py                         # Cross-OS backup tool (global/local)
-│       ├── backup_web.py                     # Backup Search & Purge Web UI
+│       ├── backup_web.py                     # Backup domain module (API + HTML panel)
 │       ├── ai_kit_log.py                     # Unified NDJSON observability logger (Datadog/Vector-ready)
-│       ├── observability_web.py              # Observability Logs Search & Purge Web UI
+│       ├── observability_web.py              # Observability domain module (API + HTML panel)
 │       ├── secret_guard.py                   # Stdlib-only Secret & PII scanner/redactor
 │       ├── ltm.py                            # Stdlib-only LTM CLI
-│       ├── ltm_web.py                        # LTM Web UI (search, delete, harmonize)
+│       ├── ltm_web.py                        # LTM domain module (API + HTML panel)
 │       ├── ltm-operations.md                 # LTM operations & JSONL format reference
 │       └── docs_templates/                   # Enterprise doc templates
 ├── caveman/SKILL.md                          # Token-efficiency skill (caveman full)
 ├── team-memory-mcp/
 │   ├── server.py                             # Git-backed stdio MCP server (stdlib-only)
-│   ├── team_web.py                           # Shared Team Docs Web UI + --digest
+│   ├── team_web.py                           # Team Docs domain module (API + HTML panel + --digest)
 │   └── README.md                             # MCP configuration & tools
 ├── docs/tutorials/enterprise-demo.md         # Enterprise tutorial & demo storyboard
 ├── dist/harnkit.zip                          # Distributable release package

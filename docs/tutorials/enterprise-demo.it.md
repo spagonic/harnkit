@@ -44,14 +44,15 @@ harnkit setup /percorso/progetto --profile enterprise \
 | `harnkit prereqs` | Verifica Python ≥ 3.10, Git, `gh` e skill globali |
 | `harnkit setup` | Wizard setup/migrazione (`minimal` \| `standard` \| `enterprise`) |
 | `harnkit doctor` | Diagnostica completa skill, progetto, LTM, `.mcp.json` e MCP |
-| `harnkit local-doc` | Web UI memoria & docs locali LTM (`ltm_web.py`) |
-| `harnkit shared-doc` | Web UI documentazione condivisa su Git (`team_web.py` + filtro Account Git) |
+| `harnkit ui` | Avvia Web UI unificata **HARNKIT Console** (5 tab: `Overview`, `LTM`, `Backup`, `Observability`, `Team`) |
+| `harnkit local-doc` | Apre pannello LTM nella HARNKIT Console (alias di `ui --tab ltm`) |
+| `harnkit shared-doc` | Apre pannello Team Docs nella HARNKIT Console (alias di `ui --tab team`) |
 | `harnkit doc-merge` | Rileva sezioni `IDENTICAL`, `REDUNDANT`, `CONFLICT`, `GIT_CONFLICT` e link `.md` rotti (`BROKEN_LINK`) |
 | `harnkit promote` | Promuove un checkpoint LTM locale verso `docs/` condivisa (con `secret_guard` + conflict check) |
 | `harnkit sync` | Verifica/sincronizza skill globali e provenienza wrapper harness (`--apply`) |
 | `harnkit telemetry` | Telemetria reale read-only dai transcript locali (token API, tool call, uso skill) |
-| `harnkit observability` | Web UI log NDJSON + barra Telemetria Harness reale (`observability_web.py`) |
-| `harnkit backup` | Backup esterno fuori Git + Web UI ricerca/purge (`backup_web.py`) |
+| `harnkit observability` | Apre pannello Observability & Telemetria nella HARNKIT Console (`ui --tab observability`) |
+| `harnkit backup` | Backup esterno fuori Git + pannello ricerca/purge nella HARNKIT Console (`ui --tab backup`) |
 | `harnkit version` | Confronto versioni globale, workspace e remota (sola lettura) |
 | `harnkit update` | Aggiorna skill globali e workspace (`--scan-dir`, banner automatico rename `v1.1.0+`) |
 | `harnkit hooks` | Installa/verifica/rimuove Git hooks `pre-commit` (`secret-scan`) e `pre-push` (`ci-check`) |

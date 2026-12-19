@@ -14,8 +14,11 @@ Test:
   echo protocol=https | python scripts/git_credential_gh_user.py --user <account> get
 """
 import argparse
+import re
 import subprocess
 import sys
+
+_USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def main() -> int:
@@ -25,8 +28,23 @@ def main() -> int:
     a = ap.parse_args()
     if a.action != "get":
         return 0
+    if not _USER_RE.match(a.user):
+        sys.stderr.write("Invalid GitHub account name.\n")
+        return 1
     sys.stdin.read() if not sys.stdin.isatty() else None
-    r = subprocess.run(["gh", "auth", "token", "--user", a.user], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        r = subprocess.run(
+            ["gh", "auth", "token", "--user", a.user],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        sys.stderr.write(f"gh auth token --user {a.user} failed: {exc}\n")
+        return 1
     if r.returncode != 0 or not r.stdout.strip():
         sys.stderr.write(f"gh auth token --user {a.user} fallito: {r.stderr.strip()}\n")
         return 1

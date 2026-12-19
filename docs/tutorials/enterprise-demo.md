@@ -44,14 +44,15 @@ harnkit setup /path/to/repo --profile enterprise \
 | `harnkit prereqs` | Check Python ≥ 3.10, Git, `gh`, and global skills |
 | `harnkit setup` | Setup/migration wizard (`minimal` \| `standard` \| `enterprise`) |
 | `harnkit doctor` | Full health check (skills, project, LTM, `.mcp.json`, MCP) |
-| `harnkit local-doc` | Open LTM local memory & docs Web UI (`ltm_web.py`) |
-| `harnkit shared-doc` | Open Git-backed shared team docs Web UI (`team_web.py` + Git Account filter) |
+| `harnkit ui` | Launch unified **HARNKIT Console** Web UI (5 tabs: `Overview`, `LTM`, `Backup`, `Observability`, `Team`) |
+| `harnkit local-doc` | Open LTM panel in HARNKIT Console (alias for `ui --tab ltm`) |
+| `harnkit shared-doc` | Open Team Docs panel in HARNKIT Console (alias for `ui --tab team`) |
 | `harnkit doc-merge` | Detect `IDENTICAL`, `REDUNDANT`, `CONFLICT`, `GIT_CONFLICT`, and `BROKEN_LINK` (`.md`) |
 | `harnkit promote` | Promote a local LTM checkpoint/concept to shared `docs/` (with `secret_guard` + conflict check) |
 | `harnkit sync` | Check/sync global skills & harness wrapper provenance (`--apply`) |
 | `harnkit telemetry` | Read-only local harness transcript telemetry (real API tokens, tool calls, skill usage) |
-| `harnkit observability` | Open NDJSON Logs & real Harness Telemetry Web UI (`observability_web.py`) |
-| `harnkit backup` | Create external backup + Search/Purge Web UI (`backup_web.py`) |
+| `harnkit observability` | Open Observability & Telemetry panel in HARNKIT Console (`ui --tab observability`) |
+| `harnkit backup` | Create external backup + open Backup Search/Purge panel in HARNKIT Console (`ui --tab backup`) |
 | `harnkit version` | Compare global, workspace, and remote versions (read-only) |
 | `harnkit update` | Update global skills & workspaces (`--scan-dir`, automatic `v1.1.0+` rename banner) |
 | `harnkit hooks` | Install/check/uninstall Git `pre-commit` (`secret-scan`) & `pre-push` (`ci-check`) hooks |

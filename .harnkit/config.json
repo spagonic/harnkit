@@ -1,0 +1,39 @@
+{
+  "project_name": "AI-KIT",
+  "author": "Carlo S.",
+  "harnesses": [
+    "antigravity",
+    "claude",
+    "copilot",
+    "codex",
+    "cursor"
+  ],
+  "enable_ltm": true,
+  "enable_enterprise_docs": true,
+  "enable_caveman": true,
+  "caveman_level": "full",
+  "backup_location": "global",
+  "tmp_dir": "tmp",
+  "language": "en",
+  "log_retention_days": 7,
+  "policy_url": "",
+  "install_hooks": false,
+  "enable_team_mcp": false,
+  "team_memory_git_url": "",
+  "team_memory_branch": "main",
+  "team_memory_subdir": "",
+  "team_memory_gh_user": "",
+  "team_memory_git_email": "",
+  "write_mcp_json": true,
+  "mcp_server_path": "C:/temp/AI-KIT/team-memory-mcp/server.py",
+  "create_backup": true,
+  "migrate_hybrid": true,
+  "cleanup_legacy": false,
+  "ai_kit_version": "1.2.7",
+  "resource_hashes": {
+    ".harnkit/ltm/bin/ltm.py": "930695ce7dd32f8c",
+    ".harnkit/ltm/bin/ltm_web.py": "39253e5fd40118a5",
+    ".harnkit/scripts/backup.py": "48871939aa9c9eaa",
+    ".harnkit/docs/ltm-operations.md": "3c81b353bad4be93"
+  }
+}

@@ -15,15 +15,12 @@ from __future__ import annotations
 import argparse
 import ctypes
 import hashlib
-import http.server
 import json
 import locale
 import os
 import re
 import subprocess
 import sys
-import urllib.parse
-import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +55,7 @@ def resolve_project_root(path_arg: str) -> Path | None:
         p = Path(path_arg).expanduser().resolve()
         return p if p.is_dir() else None
     cwd = Path.cwd().resolve()
-    if (cwd / ".mcp.json").is_file() or (cwd / ".ai-kit.json").is_file():
+    if (cwd / ".mcp.json").is_file() or (cwd / ".harnkit" / "config.json").is_file() or (cwd / ".ai-kit.json").is_file():
         return cwd
     return None
 
@@ -69,8 +66,8 @@ def resolve_team_config(
     branch: str = "",
     subdir: str = "",
     cache_dir: str = "",
-) -> dict[str, str]:
-    cfg = {
+) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
         "git_url": git_url or os.environ.get("TEAM_MEMORY_GIT_URL", ""),
         "branch": branch or os.environ.get("TEAM_MEMORY_BRANCH", ""),
         "subdir": subdir or os.environ.get("TEAM_MEMORY_SUBDIR", ""),
@@ -87,20 +84,36 @@ def resolve_team_config(
                 cfg["branch"] = cfg["branch"] or str(env.get("TEAM_MEMORY_BRANCH", ""))
                 cfg["subdir"] = cfg["subdir"] or str(env.get("TEAM_MEMORY_SUBDIR", ""))
                 cfg["cache_dir"] = cfg["cache_dir"] or str(env.get("TEAM_MEMORY_LOCAL_CACHE", ""))
-                cfg["git_config_env"] = {
-                    k: str(v) for k, v in env.items() if k.startswith("GIT_CONFIG_")
-                }
+                raw_g_env = {k: str(v) for k, v in env.items() if k.startswith("GIT_CONFIG_")}
+                filtered_pairs: list[tuple[str, str]] = []
+                try:
+                    cnt = int(raw_g_env.get("GIT_CONFIG_COUNT", "0") or "0")
+                except ValueError:
+                    cnt = 0
+                for idx in range(max(0, min(cnt, 16))):
+                    gk = raw_g_env.get(f"GIT_CONFIG_KEY_{idx}", "").strip().lower()
+                    gv = raw_g_env.get(f"GIT_CONFIG_VALUE_{idx}", "")
+                    if gk in ("user.name", "user.email"):
+                        filtered_pairs.append((gk, gv))
+                cfg["git_config_env"] = {}
+                if filtered_pairs:
+                    cfg["git_config_env"]["GIT_CONFIG_COUNT"] = str(len(filtered_pairs))
+                    for idx, (gk, gv) in enumerate(filtered_pairs):
+                        cfg["git_config_env"][f"GIT_CONFIG_KEY_{idx}"] = gk
+                        cfg["git_config_env"][f"GIT_CONFIG_VALUE_{idx}"] = gv
             except (OSError, json.JSONDecodeError):
                 pass
-        aikit_path = project / ".ai-kit.json"
-        if aikit_path.is_file():
-            try:
-                ak = json.loads(aikit_path.read_text(encoding="utf-8", errors="replace"))
-                cfg["git_url"] = cfg["git_url"] or str(ak.get("team_memory_git_url", ""))
-                cfg["branch"] = cfg["branch"] or str(ak.get("team_memory_branch", ""))
-                cfg["subdir"] = cfg["subdir"] or str(ak.get("team_memory_subdir", ""))
-            except (OSError, json.JSONDecodeError):
-                pass
+        for rel_cfg in (".harnkit/config.json", ".ai-kit.json"):
+            aikit_path = project / rel_cfg
+            if aikit_path.is_file():
+                try:
+                    ak = json.loads(aikit_path.read_text(encoding="utf-8", errors="replace"))
+                    if isinstance(ak, dict):
+                        cfg["git_url"] = cfg["git_url"] or str(ak.get("team_memory_git_url", ""))
+                        cfg["branch"] = cfg["branch"] or str(ak.get("team_memory_branch", ""))
+                        cfg["subdir"] = cfg["subdir"] or str(ak.get("team_memory_subdir", ""))
+                except (OSError, json.JSONDecodeError):
+                    pass
 
     cfg["branch"] = cfg["branch"] or "main"
     if not cfg["cache_dir"] and cfg["git_url"]:
@@ -114,20 +127,22 @@ def docs_root_from_cfg(cfg: dict[str, str]) -> Path | None:
         return None
     base = Path(cfg["cache_dir"]).expanduser().resolve()
     sub = cfg.get("subdir", "").strip("/\\")
-    return (base / sub) if sub else base
+    if not sub:
+        return base
+    resolved = (base / sub).resolve()
+    if not resolved.is_relative_to(base):
+        return None
+    return resolved
 
 
-def sync_repo(cfg: dict[str, str]) -> dict[str, Any]:
+def sync_repo(cfg: dict[str, Any]) -> dict[str, Any]:
     """Ensure local cache repo is cloned and pulled using server.py's GitMemoryBackend."""
     if not cfg.get("git_url"):
-        return {"ok": False, "error": "TEAM_MEMORY_GIT_URL non configurato (.mcp.json / .ai-kit.json / --git-url)"}
-    env = {**os.environ, **(cfg.get("git_config_env") or {})}
+        return {"ok": False, "error": "TEAM_MEMORY_GIT_URL non configurato (.mcp.json / .harnkit/config.json / --git-url)"}
     server_dir = Path(__file__).resolve().parent
     if str(server_dir) not in sys.path:
         sys.path.insert(0, str(server_dir))
-    old_env = os.environ.copy()
     try:
-        os.environ.update(env)
         import server as tm_server  # noqa: WPS433
 
         backend = tm_server.GitMemoryBackend(
@@ -135,14 +150,13 @@ def sync_repo(cfg: dict[str, str]) -> dict[str, Any]:
             branch=cfg["branch"],
             cache_dir=cfg["cache_dir"] or None,
             subdir=cfg["subdir"],
+            extra_env=cfg.get("git_config_env") or {},
         )
-        backend.ensure_repo()
+        with backend._cache_lock():
+            backend.ensure_repo()
         return {"ok": True, "docs_root": str(backend.docs_root), "branch": backend.branch}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
-    finally:
-        os.environ.clear()
-        os.environ.update(old_env)
 
 
 def _extract_authors(content: str, file_path: Path, docs_root: Path) -> list[str]:
@@ -163,6 +177,8 @@ def _extract_authors(content: str, file_path: Path, docs_root: Path) -> list[str
                 cwd=str(docs_root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=4,
             )
             if res.returncode == 0 and res.stdout.strip():
@@ -175,9 +191,15 @@ def _extract_authors(content: str, file_path: Path, docs_root: Path) -> list[str
 def collect_docs(docs_root: Path | None) -> list[dict[str, Any]]:
     if not docs_root or not docs_root.is_dir():
         return []
+    docs_root_resolved = docs_root.resolve()
     docs: list[dict[str, Any]] = []
     for f in sorted(docs_root.rglob("*.md"), key=lambda p: p.as_posix().lower()):
-        if ".git" in f.parts:
+        if ".git" in f.parts or f.is_symlink():
+            continue
+        try:
+            if not f.resolve().is_relative_to(docs_root_resolved):
+                continue
+        except OSError:
             continue
         rel = f.relative_to(docs_root).as_posix()
         try:
@@ -324,7 +346,7 @@ function render() {
 }
 function selectDoc(idx) { const d = CURRENT_DOCS[idx]; if (d) { ACTIVE = d.path; render(); } }
 async function pullRepo() {
-  const res = await fetch('/api/pull', { method: 'POST' });
+  const res = await fetch('/api/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   const data = await res.json();
   if (!data.ok) return alert('Sync fallito: ' + (data.error || 'errore'));
   const r2 = await fetch('/api/docs');
@@ -350,45 +372,24 @@ def render_html(docs: list[dict[str, Any]], info: dict[str, Any], lang: str = "e
     return HTML_TEMPLATE.replace("__INITIAL_DATA__", payload)
 
 
-def make_handler(cfg: dict[str, str], lang: str = "en"):
-    class TeamDocsHandler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:
-            return
+def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    del qs
+    cfg = ctx.get("team_cfg") or {}
+    if path == "/api/docs":
+        root = docs_root_from_cfg(cfg)
+        docs = collect_docs(root)
+        info = {"git_url": cfg.get("git_url"), "branch": cfg.get("branch"), "docs_root": str(root) if root else None}
+        return 200, {"docs": docs, "info": info}
+    return 404, {"error": "not found"}
 
-        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
-            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
 
-        def do_GET(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            root = docs_root_from_cfg(cfg)
-            docs = collect_docs(root)
-            info = {"git_url": cfg.get("git_url"), "branch": cfg.get("branch"), "docs_root": str(root) if root else None}
-            if parsed.path == "/":
-                body = render_html(docs, info, lang=lang).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            if parsed.path == "/api/docs":
-                self._send_json(200, {"docs": docs, "info": info})
-                return
-            self._send_json(404, {"error": "not found"})
-
-        def do_POST(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            if parsed.path == "/api/pull":
-                self._send_json(200, sync_repo(cfg))
-                return
-            self._send_json(404, {"error": "not found"})
-
-    return TeamDocsHandler
+def handle_post(path: str, body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    del body
+    cfg = ctx.get("team_cfg") or {}
+    if path == "/api/pull":
+        sync_res = sync_repo(cfg)
+        return (200 if sync_res.get("ok") else 502), sync_res
+    return 404, {"error": "not found"}
 
 
 def build_digest(docs: list[dict[str, Any]], cfg: dict[str, str]) -> dict[str, Any]:
@@ -398,8 +399,8 @@ def build_digest(docs: list[dict[str, Any]], cfg: dict[str, str]) -> dict[str, A
     return {
         "branch": cfg.get("branch", "main"),
         "docs_count": len(docs),
-        "decisions_headings": [ln for ln in (decisions["content"].splitlines() if decisions else []) if ln.startswith("## ")][-10:],
-        "lessons_headings": [ln for ln in (lessons["content"].splitlines() if lessons else []) if ln.startswith("## ")][-10:],
+        "decisions_headings": [ln for ln in (decisions["content"].splitlines() if decisions else []) if ln.startswith(("## ", "### "))][-10:],
+        "lessons_headings": [ln for ln in (lessons["content"].splitlines() if lessons else []) if ln.startswith(("## ", "### "))][-10:],
         "handoffs": [h["path"] for h in handoffs[-10:]],
     }
 
@@ -440,25 +441,29 @@ def main() -> int:
         print(json.dumps({"action": "export_html", "path": str(out_path), "count": len(docs)}))
         return 0
 
-    handler = make_handler(cfg, lang=lang)
-    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler) as httpd:
-        port = httpd.server_address[1]
-        url = f"http://127.0.0.1:{port}/"
-        print(json.dumps({"action": "serve", "url": url, **info}))
-        if not args.no_browser and not os.environ.get("CI"):
-            webbrowser.open(url)
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            pass
-    return 0
+    for _res in (
+        Path(__file__).resolve().parent.parent / "harnkit" / "resources",
+        Path(__file__).resolve().parent.parent / "ai-kit" / "resources",
+    ):
+        if _res.is_dir() and str(_res) not in sys.path:
+            sys.path.insert(0, str(_res))
+    from harnkit_ui import main as ui_main  # noqa: WPS433
+    ui_argv = ["--tab", "team", "--port", str(args.port), "--lang", args.lang]
+    if proj:
+        ui_argv.extend(["--project", str(proj)])
+    if args.no_browser:
+        ui_argv.append("--no-browser")
+    return ui_main(ui_argv)
 
 
 if __name__ == "__main__":
     try:
-        _res = Path(__file__).resolve().parent.parent / "ai-kit" / "resources"
-        if _res.is_dir() and str(_res) not in sys.path:
-            sys.path.insert(0, str(_res))
+        for _res in (
+            Path(__file__).resolve().parent.parent / "harnkit" / "resources",
+            Path(__file__).resolve().parent.parent / "ai-kit" / "resources",
+        ):
+            if _res.is_dir() and str(_res) not in sys.path:
+                sys.path.insert(0, str(_res))
         from ai_kit_log import run_logged  # noqa: WPS433
 
         raise SystemExit(run_logged("team_web.py", main))

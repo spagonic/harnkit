@@ -24,12 +24,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.2.7"
+AI_KIT_VERSION = "1.3.0"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
@@ -37,6 +38,7 @@ AI_KIT_START = "<!-- AI-KIT:START -->"
 AI_KIT_END = "<!-- AI-KIT:END -->"
 
 HARNKIT_MANAGED_SCRIPTS = (
+    "harnkit_ui.py",
     "backup.py",
     "backup_web.py",
     "secret_guard.py",
@@ -54,11 +56,14 @@ def normalize_tmp_dir(raw: Any) -> str:
     """Validate and normalize relative temporary script directory (Secure by Design)."""
     if raw is None:
         return DEFAULT_TMP_DIR
-    val = str(raw).strip().replace("\\", "/").strip("/")
+    val = str(raw).strip().replace("\\", "/")
     if not val:
         return DEFAULT_TMP_DIR
     if val.startswith("/") or (len(val) >= 2 and val[1] == ":"):
         raise ValueError(f"tmp_dir must be a relative path inside the project: {raw!r}")
+    val = val.strip("/")
+    if not val:
+        return DEFAULT_TMP_DIR
     if any(ch in val for ch in ("\x00", "\n", "\r", "`", '"', "'")):
         raise ValueError(f"tmp_dir contains invalid characters: {raw!r}")
     parts = [p for p in val.split("/") if p]
@@ -118,21 +123,32 @@ BACKUP_TARGETS = [
     "ltm/README.md",
     "ltm/store",
     "scripts/backup.py",
+    "scripts/backup_web.py",
+    "scripts/secret_guard.py",
+    "scripts/ai_kit_log.py",
+    "scripts/observability_web.py",
+    "scripts/mcp_probe.py",
+    "scripts/git_credential_gh_user.py",
+    "scripts/backup.ps1",
 ]
 
 
 def default_author(project: Path) -> str:
-    res = subprocess.run(
-        ["git", "config", "user.name"],
-        cwd=str(project),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if res.returncode == 0 and res.stdout.strip():
-        return res.stdout.strip()
+    try:
+        res = subprocess.run(
+            ["git", "config", "user.name"],
+            cwd=str(project),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     return os.environ.get("USERNAME") or os.environ.get("USER") or "team-member"
 
 
@@ -384,57 +400,120 @@ def create_backup(project: Path, dry_run: bool = False) -> tuple[str | None, lis
     return backup_rel, backed_up
 
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _copy_if_safe(src: Path, dest: Path, project_root: Path) -> bool:
+    if src.is_symlink():
+        return False
+    try:
+        resolved = src.resolve()
+        resolved.relative_to(project_root.resolve())
+    except (OSError, ValueError):
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(resolved, dest)
+    return True
+
+
+def _copytree_if_safe(src_dir: Path, dest_dir: Path, project_root: Path, overwrite: bool = True) -> list[str]:
+    skipped: list[str] = []
+    for item in src_dir.rglob("*"):
+        if item.is_symlink():
+            skipped.append(f"{item.relative_to(src_dir)} (symlink)")
+            continue
+        if not item.is_file():
+            continue
+        rel = item.relative_to(src_dir)
+        dest = dest_dir / rel
+        if not overwrite and dest.exists():
+            try:
+                if dest.read_bytes() != item.read_bytes():
+                    skipped.append(f"{rel} (differs from destination)")
+            except OSError:
+                skipped.append(f"{rel} (unreadable)")
+            continue
+        if not _copy_if_safe(item, dest, project_root):
+            skipped.append(f"{rel} (unsafe path)")
+    return skipped
+
+
 def migrate_kiro_dir(project: Path, dry_run: bool = False) -> list[str]:
     kiro = project / ".kiro"
-    if not kiro.exists():
+    if not kiro.exists() or kiro.is_symlink():
         return []
 
     migrated: list[str] = []
+    seen_sources: set[Path] = set()
     docs = project / "docs"
     if not dry_run:
         docs.mkdir(exist_ok=True)
 
     steering_dir = kiro / "steering"
-    if steering_dir.exists():
+    if steering_dir.exists() and not steering_dir.is_symlink():
         skip_names = {"ltm-operations.md", "ltm-memory-format.md"}
         for md in sorted(steering_dir.glob("*.md")):
+            if md.is_symlink() or not md.is_file():
+                continue
             if md.name in skip_names:
+                seen_sources.add(md.resolve())
                 continue
             content = strip_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
             target = docs / md.name
             if target.exists():
-                if target.read_text(encoding="utf-8", errors="replace").strip() == content.strip():
+                if target.is_file() and target.read_text(encoding="utf-8", errors="replace").strip() == content.strip():
+                    seen_sources.add(md.resolve())
                     continue
                 target = docs / f"{md.stem}-from-kiro.md"
+                n = 2
+                while target.exists():
+                    target = docs / f"{md.stem}-from-kiro-{n}.md"
+                    n += 1
             migrated.append(str(target.relative_to(project)).replace("\\", "/"))
+            seen_sources.add(md.resolve())
             if not dry_run:
-                target.write_text(content, encoding="utf-8")
+                _atomic_write_text(target, content)
 
     specs_dir = kiro / "specs"
-    if specs_dir.exists():
+    if specs_dir.exists() and not specs_dir.is_symlink():
         for spec_sub in sorted(specs_dir.iterdir()):
-            if not spec_sub.is_dir():
+            if spec_sub.is_symlink() or not spec_sub.is_dir():
                 continue
             out_spec = docs / "specs" / spec_sub.name
             for item in sorted(spec_sub.rglob("*")):
-                if item.is_file() and item.name != ".config.kiro":
-                    dest = out_spec / item.relative_to(spec_sub)
-                    migrated.append(str(dest.relative_to(project)).replace("\\", "/"))
-                    if not dry_run:
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(item, dest)
+                if item.is_symlink() or not item.is_file() or item.name == ".config.kiro":
+                    continue
+                dest = out_spec / item.relative_to(spec_sub)
+                migrated.append(str(dest.relative_to(project)).replace("\\", "/"))
+                seen_sources.add(item.resolve())
+                if not dry_run:
+                    _copy_if_safe(item, dest, project)
 
     for item in sorted(kiro.rglob("*")):
-        if not item.is_file():
+        if item.is_symlink() or not item.is_file():
+            continue
+        if item.resolve() in seen_sources or item.name == ".config.kiro":
             continue
         rel_kiro = item.relative_to(kiro)
-        if rel_kiro.parts[0] in ("steering", "specs"):
-            continue
         dest = docs / "migrated" / "kiro" / rel_kiro
         migrated.append(str(dest.relative_to(project)).replace("\\", "/"))
         if not dry_run:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, dest)
+            _copy_if_safe(item, dest, project)
 
     if not dry_run:
         shutil.rmtree(kiro)
@@ -492,17 +571,17 @@ def _is_harnkit_ltm_dir(ltm_dir: Path) -> bool:
 
 
 def _is_harnkit_script(path: Path) -> bool:
-    """Return True only if script appears to be HARNKIT/AI-KIT-managed (never clobber user scripts)."""
-    if not path.is_file():
+    """Return True only if script matches bundled HARNKIT resource or explicit managed header (never clobber user scripts)."""
+    if not path.is_file() or path.is_symlink():
         return False
     res_src = RESOURCES / path.name
-    if res_src.is_file() and path.read_bytes().replace(b"\r\n", b"\n") == res_src.read_bytes().replace(b"\r\n", b"\n"):
-        return True
     try:
-        head = path.read_text(encoding="utf-8", errors="replace")[:2048]
+        if res_src.is_file() and path.read_bytes().replace(b"\r\n", b"\n") == res_src.read_bytes().replace(b"\r\n", b"\n"):
+            return True
+        head = path.read_text(encoding="utf-8", errors="replace")[:512]
     except OSError:
         return False
-    return any(sig in head for sig in ("AI-KIT", "HARNKIT", "ai_kit_log", "ltm-power", "secret_guard", "team-memory-mcp"))
+    return any(sig in head for sig in ("# AI-KIT", "# HARNKIT", "AI-KIT ", "HARNKIT ", "ai_kit_log.py —", "backup.py —", "secret_guard.py —"))
 
 
 def _is_harnkit_ltm_ops(path: Path) -> bool:
@@ -529,45 +608,65 @@ def migrate_legacy_root_to_harnkit(project: Path, dry_run: bool = False) -> tupl
     # 1. .ai-kit.json -> .harnkit/config.json
     leg_cfg = project / LEGACY_CONFIG_FILE
     new_cfg = hk / "config.json"
-    if leg_cfg.is_file():
-        migrated.append(f"{LEGACY_CONFIG_FILE} -> {AI_KIT_CONFIG_FILE}")
-        if not dry_run:
-            hk.mkdir(parents=True, exist_ok=True)
-            if not new_cfg.exists():
-                shutil.copy2(leg_cfg, new_cfg)
-            leg_cfg.unlink()
+    if leg_cfg.is_file() and not leg_cfg.is_symlink():
+        if new_cfg.exists() and new_cfg.read_bytes() != leg_cfg.read_bytes():
+            manual_actions.append(f"{LEGACY_CONFIG_FILE} differs from {AI_KIT_CONFIG_FILE}; left untouched for manual merge.")
+        else:
+            migrated.append(f"{LEGACY_CONFIG_FILE} -> {AI_KIT_CONFIG_FILE}")
+            if not dry_run:
+                hk.mkdir(parents=True, exist_ok=True)
+                copied = new_cfg.exists() or _copy_if_safe(leg_cfg, new_cfg, project)
+                if copied:
+                    leg_cfg.unlink()
+                else:
+                    manual_actions.append(f"{LEGACY_CONFIG_FILE} could not be safely copied; left untouched.")
 
     # 2. ai-kit.policy.json -> .harnkit/policy.json
     leg_pol = project / "ai-kit.policy.json"
     new_pol = hk / "policy.json"
-    if leg_pol.is_file():
-        migrated.append("ai-kit.policy.json -> .harnkit/policy.json")
-        if not dry_run:
-            hk.mkdir(parents=True, exist_ok=True)
-            if not new_pol.exists():
-                shutil.copy2(leg_pol, new_pol)
-            leg_pol.unlink()
+    if leg_pol.is_file() and not leg_pol.is_symlink():
+        if new_pol.exists() and new_pol.read_bytes() != leg_pol.read_bytes():
+            manual_actions.append("ai-kit.policy.json differs from .harnkit/policy.json; left untouched for manual merge.")
+        else:
+            migrated.append("ai-kit.policy.json -> .harnkit/policy.json")
+            if not dry_run:
+                hk.mkdir(parents=True, exist_ok=True)
+                copied = new_pol.exists() or _copy_if_safe(leg_pol, new_pol, project)
+                if copied:
+                    leg_pol.unlink()
+                else:
+                    manual_actions.append("ai-kit.policy.json could not be safely copied; left untouched.")
 
     # 3. .ai-kit-backup/ -> .harnkit/backup/
     leg_bk = project / ".ai-kit-backup"
     new_bk = hk / "backup"
-    if leg_bk.is_dir():
-        migrated.append(".ai-kit-backup/ -> .harnkit/backup/")
+    if leg_bk.is_dir() and not leg_bk.is_symlink():
         if not dry_run:
             new_bk.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(leg_bk, new_bk, dirs_exist_ok=True)
-            shutil.rmtree(leg_bk)
+            skipped_bk = _copytree_if_safe(leg_bk, new_bk, project, overwrite=False)
+            if not skipped_bk:
+                migrated.append(".ai-kit-backup/ -> .harnkit/backup/")
+                shutil.rmtree(leg_bk)
+            else:
+                manual_actions.append(f".ai-kit-backup/ partially migrated; skipped {len(skipped_bk)} item(s): {', '.join(skipped_bk[:5])}")
+        else:
+            migrated.append(".ai-kit-backup/ -> .harnkit/backup/")
 
     # 4. ltm/ -> .harnkit/ltm/ (only if ltm-power managed)
     leg_ltm = project / "ltm"
     new_ltm = hk / "ltm"
-    if leg_ltm.is_dir():
+    if leg_ltm.is_dir() and not leg_ltm.is_symlink():
         if _is_harnkit_ltm_dir(leg_ltm):
-            migrated.append("ltm/ -> .harnkit/ltm/")
             if not dry_run:
                 new_ltm.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(leg_ltm, new_ltm, dirs_exist_ok=True)
-                shutil.rmtree(leg_ltm)
+                skipped_ltm = _copytree_if_safe(leg_ltm, new_ltm, project, overwrite=False)
+                if not skipped_ltm:
+                    migrated.append("ltm/ -> .harnkit/ltm/")
+                    shutil.rmtree(leg_ltm)
+                else:
+                    manual_actions.append(f"ltm/ partially migrated; skipped {len(skipped_ltm)} item(s): {', '.join(skipped_ltm[:5])}")
+            else:
+                migrated.append("ltm/ -> .harnkit/ltm/")
         else:
             manual_actions.append(
                 "ltm/ does not appear HARNKIT-managed (missing created_by='ltm-power'); left untouched. "
@@ -583,13 +682,25 @@ def migrate_legacy_root_to_harnkit(project: Path, dry_run: bool = False) -> tupl
             if not src_s.is_file():
                 continue
             if _is_harnkit_script(src_s):
-                migrated.append(f"scripts/{name} -> .harnkit/scripts/{name}")
                 if not dry_run:
                     new_scripts.mkdir(parents=True, exist_ok=True)
                     dest_s = new_scripts / name
-                    if not dest_s.exists():
-                        shutil.copy2(src_s, dest_s)
-                    src_s.unlink()
+                    if dest_s.exists():
+                        if src_s.read_bytes().replace(b"\r\n", b"\n") == dest_s.read_bytes().replace(b"\r\n", b"\n"):
+                            migrated.append(f"scripts/{name} -> .harnkit/scripts/{name}")
+                            src_s.unlink()
+                        else:
+                            manual_actions.append(
+                                f"scripts/{name} differs from .harnkit/scripts/{name}; left untouched for manual review."
+                            )
+                    else:
+                        if _copy_if_safe(src_s, dest_s, project):
+                            migrated.append(f"scripts/{name} -> .harnkit/scripts/{name}")
+                            src_s.unlink()
+                        else:
+                            manual_actions.append(f"scripts/{name} could not be safely copied; left untouched.")
+                else:
+                    migrated.append(f"scripts/{name} -> .harnkit/scripts/{name}")
             else:
                 manual_actions.append(
                     f"scripts/{name} contains custom non-HARNKIT code; left untouched. "
@@ -748,7 +859,7 @@ def install_backup_script(project: Path, dry_run: bool = False) -> str | None:
     if not dry_run:
         dest_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
-        for extra in ("backup_web.py", "secret_guard.py", "ai_kit_log.py", "observability_web.py"):
+        for extra in ("harnkit_ui.py", "backup_web.py", "secret_guard.py", "ai_kit_log.py", "observability_web.py"):
             ex_src = RESOURCES / extra
             if ex_src.exists():
                 shutil.copy2(ex_src, dest_dir / extra)
@@ -807,14 +918,15 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
     parts: list[str] = [AI_KIT_START]
 
     if lang == "en":
-        parts.append("## AI-KIT Operational Directives (Mandatory)")
+        parts.append("## HARNKIT Operational Directives (Mandatory — Enterprise Standard)")
         parts.append("")
         parts.append("- **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive/irreversible actions or read-only analysis requests).")
         parts.append("- **External backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason \"<reason>\"` (stored in `~/.ai-kit-backups/<project>/` if `global` or `.harnkit/backup/` if `local` in `.harnkit/config.json`; Web UI search/purge: `python .harnkit/scripts/backup_web.py`).")
         parts.append(f"- **Never use inline scripts — Engineered scripts in `{tmp_slash}`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `{tmp_slash}` (gitignored), parameterized and documented (`--help` / `Get-Help`).")
         parts.append("- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification.")
-        parts.append("- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform NDJSON logs (`~/.ai-kit-logs/ai-kit.jsonl`, Datadog/Vector-ready); inspect/purge via `harnkit observability`.")
-        parts.append("- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py`, no `shell=True`, `127.0.0.1` binding for local Web UIs, atomic writes).")
+        parts.append("- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform daily NDJSON logs (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, Datadog/Vector-ready, never logging secrets or PII); inspect/purge via `harnkit observability`.")
+        parts.append("- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py --pii`, no `shell=True`, CSRF/Origin/Host/Content-Type validation and `127.0.0.1` binding for local Web UIs, parameterized queries, fail-closed security defaults).")
+        parts.append("- **Enterprise Engineering Gates (Mandatory)**: add/update automated tests for every behavior change or bug fix; pin and audit project dependencies (lockfile + CVE/license check before adding packages); use atomic writes, explicit timeouts, bounded retries with backoff, and file locking for concurrent shared state; enforce `harnkit ci-check` in CI (local Git hooks are convenience only and bypassable via `--no-verify`).")
         parts.append("- **Update check on first chat turn / session start**: on the first turn of any chat (and on `SESSION START`), run `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` (global vs online) or `workspace.status` starts with `outdated` (local workspace vs global), report current vs available versions and ask the user if they want to run `harnkit update`.")
         parts.append("- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
         parts.append("")
@@ -842,7 +954,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
                 parts.append(f"{init_idx}. Read `docs/README.md` and relevant `docs/` files.")
                 init_idx += 1
             if cfg.get("enable_team_mcp", False):
-                parts.append(f"{init_idx}. Pull live shared team updates (`team_recall` on `team-memory-mcp`) and check for doc redundancies/conflicts (`ai-kit doc-merge --shared`).")
+                parts.append(f"{init_idx}. Pull live shared team updates (`team_recall` on `team-memory-mcp`) and check for doc redundancies/conflicts (`harnkit doc-merge --shared`).")
                 init_idx += 1
             caveman_note = f" **Mandatory output in caveman `{cfg.get('caveman_level', 'full')}` (no prose).**" if cfg.get("enable_caveman", True) else ""
             parts.append(f"{init_idx}. Activate operational directives (`always fix`, `.harnkit/scripts/backup.py`, `{tmp_slash}` scripts, Caveman Mode) and summarize active context, open threads, and next steps.{caveman_note}")
@@ -882,14 +994,15 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append(AI_KIT_END)
         return "\n".join(parts) + "\n"
 
-    parts.append("## Direttive operative AI-KIT (Obbligatorie)")
+    parts.append("## Direttive operative HARNKIT (Obbligatorie — Standard Enterprise)")
     parts.append("")
     parts.append("- **Correggi sempre i problemi rilevati**: quando individui bug, inconsistenze, duplicati, riferimenti obsoleti o gap tecnici verificati, correggili direttamente invece di limitarti a segnalarli (chiedi conferma solo per azioni distruttive/irreversibili o analisi pure).")
     parts.append("- **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason \"<motivo>\"` (salva in `~/.ai-kit-backups/<progetto>/` se `global` o `.harnkit/backup/` se `local` in `.harnkit/config.json`; Web UI ricerca/purge: `python .harnkit/scripts/backup_web.py`).")
     parts.append(f"- **Mai scripting inline — Script ingegnerizzati in `{tmp_slash}`**: non eseguire script inline (`python -c`, one-liner complessi). Crea sempre script temporanei in `{tmp_slash}` (gitignored) ingegnerizzati, parametrici, riutilizzabili e con documentazione automatica (`--help` / `Get-Help`, docstring/`.SYNOPSIS`).")
     parts.append("- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite).")
-    parts.append("- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON uniformi (`~/.ai-kit-logs/ai-kit.jsonl`, compatibili Datadog/Vector); ispezione/ricerca/purge via `harnkit observability`.")
-    parts.append("- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py`, nessuna chiamata `shell=True`, binding solo `127.0.0.1` per Web UI locali, scritture atomiche).")
+    parts.append("- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON giornalieri uniformi (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, compatibili Datadog/Vector, mai segreti/PII nei log); ispezione/ricerca/purge via `harnkit observability`.")
+    parts.append("- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py --pii`, nessuna chiamata `shell=True`, validazione CSRF/Origin/Host/Content-Type e binding solo `127.0.0.1` per Web UI locali, query parametrizzate, default fail-closed).")
+    parts.append("- **Quality & Enterprise Engineering Gates (Obbligatorio)**: aggiungi/aggiorna test automatici per ogni modifica funzionale o bug fix; blocca/verifica le dipendenze del progetto (lockfile + audit CVE/licenze prima di aggiungere pacchetti); usa scritture atomiche, timeout espliciti, retry con backoff e locking su stato condiviso concorrente; esegui `harnkit ci-check` in CI (gli hook Git locali sono bypassabili con `--no-verify`).")
     parts.append("- **Check versione al 1° turno / inizio sessione**: al primo turno di qualsiasi chat (e su `INIZIO SESSIONE`), esegui `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` (globale vs online) o `workspace.status` inizia con `outdated` (workspace locale vs globale), indica le versioni e chiedi all'utente se vuole eseguire `harnkit update`.")
     parts.append("- **Comando unico `/harnkit <comando>`** *(alias `/ai-kit` attivo)*: se l'utente scrive `/harnkit <comando>` o `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/harnkit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
     parts.append("")
@@ -917,7 +1030,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             parts.append(f"{init_idx}. Leggi `docs/README.md` e i file `docs/` pertinenti.")
             init_idx += 1
         if cfg.get("enable_team_mcp", False):
-            parts.append(f"{init_idx}. Scarica aggiornamenti live condivisi (`team_recall` su `team-memory-mcp`) e verifica ridondanze/conflitti (`ai-kit doc-merge --shared`).")
+            parts.append(f"{init_idx}. Scarica aggiornamenti live condivisi (`team_recall` su `team-memory-mcp`) e verifica ridondanze/conflitti (`harnkit doc-merge --shared`).")
             init_idx += 1
         caveman_note = (
             f" **Output obbligatorio in caveman `{cfg.get('caveman_level', 'full')}` (no prosa).**"
@@ -998,8 +1111,14 @@ def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run
                 text,
             )
         else:
-            # Strip legacy unmarked LTM/Caveman tail if present from older runs
-            text = re.split(r"\n## Memoria LTM & ", text, maxsplit=1)[0].rstrip() + "\n\n" + ai_kit_block
+            # Replace only a bounded legacy unmarked LTM/Caveman section without truncating trailing user rules
+            if "\n## Memoria LTM & " in text:
+                head, tail = text.split("\n## Memoria LTM & ", 1)
+                m_next = re.search(r"\n## (?!Token Efficiency|Efficienza Token|Caveman Mode|Workflow )", tail)
+                rest_after = tail[m_next.start():] if m_next else ""
+                text = head.rstrip() + "\n\n" + ai_kit_block + ("\n" + rest_after.lstrip("\n") if rest_after else "")
+            else:
+                text = text.rstrip() + "\n\n" + ai_kit_block
         agents_path.write_text(text, encoding="utf-8")
     else:
         lang = detect_lang(str(cfg.get("language", "auto")))
@@ -1103,6 +1222,8 @@ def build_team_mcp_env(project: Path, cfg: dict[str, Any], existing: dict[str, A
 
     gh_user = str(cfg.get("team_memory_gh_user", "") or "").strip()
     email = str(cfg.get("team_memory_git_email", "") or "").strip()
+    if gh_user and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", gh_user):
+        raise ValueError(f"Invalid team_memory_gh_user: {gh_user!r}")
     if gh_user or email:
         env = {k: v for k, v in env.items() if not k.startswith("GIT_CONFIG_")}
         pairs: list[tuple[str, str]] = []
@@ -1113,7 +1234,9 @@ def build_team_mcp_env(project: Path, cfg: dict[str, Any], existing: dict[str, A
             # Empty value resets inherited helpers (GCM / gh active account) before ours.
             pairs.append(("credential.https://github.com.helper", ""))
             pairs.append(("credential.https://github.com.helper", f"!{py_q} {shlex.quote(helper)} --user {shlex.quote(gh_user)}"))
-        pairs.append(("user.name", str(cfg.get("author", "") or gh_user)))
+        u_name = str(cfg.get("author", "") or gh_user).strip()
+        if u_name:
+            pairs.append(("user.name", u_name))
         if email:
             pairs.append(("user.email", email))
         env["GIT_CONFIG_COUNT"] = str(len(pairs))
@@ -1129,7 +1252,7 @@ def write_mcp_config(project: Path, cfg: dict[str, Any], dry_run: bool = False) 
         return False
     if dry_run:
         return True
-    server_path = cfg.get("mcp_server_path", default_mcp_server_path())
+    server_path = cfg.get("mcp_server_path") or default_mcp_server_path()
 
     mcp_path = project / ".mcp.json"
     data = _load_json_dict(mcp_path)
@@ -1162,18 +1285,23 @@ def write_mcp_config(project: Path, cfg: dict[str, Any], dry_run: bool = False) 
 
 
 def run_ltm(project: Path, *args: str) -> dict:
-    proc = subprocess.run(
-        [sys.executable, ".harnkit/ltm/bin/ltm.py", *args],
-        cwd=str(project),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, ".harnkit/ltm/bin/ltm.py", *args],
+            cwd=str(project),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"rc": 124 if isinstance(exc, subprocess.TimeoutExpired) else 127, "error": str(exc)}
     out = proc.stdout.strip() or proc.stderr.strip()
     try:
-        return json.loads(out.splitlines()[-1]) if out else {"rc": proc.returncode}
+        parsed = json.loads(out.splitlines()[-1]) if out else {"rc": proc.returncode}
+        return parsed if isinstance(parsed, dict) else {"rc": proc.returncode, "output": out}
     except json.JSONDecodeError:
         return {"rc": proc.returncode, "output": out}
 
@@ -1390,7 +1518,11 @@ def main() -> int:
         print(json.dumps(results, indent=2, ensure_ascii=False))
     else:
         _print_setup_summary(results)
-    return 0
+    has_err = any(
+        bool(r.get("error")) or (isinstance(r.get("hooks"), dict) and r["hooks"].get("ok") is False)
+        for r in results
+    )
+    return 1 if has_err else 0
 
 
 if __name__ == "__main__":

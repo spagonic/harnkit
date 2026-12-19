@@ -1,0 +1,32 @@
+{
+  "created_by": "ltm-power",
+  "version": "1.0.0",
+  "ltm_py_hash": "selftest-verified",
+  "files": [
+    ".harnkit/ltm/README.md",
+    ".harnkit/ltm/config.json",
+    ".harnkit/ltm/manifest.json",
+    ".harnkit/ltm/store/events.jsonl",
+    ".harnkit/ltm/store/checkpoints.jsonl",
+    ".harnkit/ltm/store/sessions.jsonl",
+    ".harnkit/ltm/store/open_threads.jsonl",
+    ".harnkit/ltm/runtime/active-context.json",
+    ".harnkit/ltm/runtime/last-recall.md",
+    ".harnkit/ltm/runtime/current-session.json",
+    ".harnkit/ltm/runtime/health.json",
+    ".harnkit/ltm/bin/ltm.py",
+    ".harnkit/ltm/bin/ltm_web.py"
+  ],
+  "hooks": [],
+  "steering": [
+    "AGENTS.md",
+    ".harnkit/docs/ltm-operations.md"
+  ],
+  "managed_patches": [
+    {
+      "file": ".gitignore",
+      "start_delimiter": "# --- ltm-power ---",
+      "end_delimiter": "# --- /ltm-power ---"
+    }
+  ]
+}

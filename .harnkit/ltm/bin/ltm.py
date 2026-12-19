@@ -4,8 +4,48 @@
 Single-file, stdlib-only recall and maintenance tool.
 Reads/writes JSONL ledgers under ltm/store/ and runtime artifacts under ltm/runtime/.
 """
-import argparse, datetime, fnmatch, hashlib, json, os, re, subprocess, sys, tempfile, unittest
+import argparse, contextlib, datetime, fnmatch, hashlib, json, os, re, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
+
+@contextlib.contextmanager
+def _file_lock(target_path, timeout=5.0):
+    """Best-effort cross-OS advisory lock using a sidecar .lock file."""
+    lock_path = Path(str(target_path) + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+", encoding="utf-8")
+    locked = False
+    deadline = time.monotonic() + timeout
+    try:
+        while not locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+        if not locked:
+            raise TimeoutError(f"Timed out acquiring lock for {lock_path}")
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fh.close()
 
 def _detect_root() -> Path:
     here = Path(__file__).resolve()
@@ -59,7 +99,13 @@ SECRET_PATTERNS = [
     re.compile(r'(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}'), re.compile(r'github_pat_[A-Za-z0-9_]{20,}'),
     re.compile(r'AIza[0-9A-Za-z\-_]{35}'), re.compile(r'xox[baprs]-[0-9A-Za-z\-]{10,}'),
     re.compile(r'-----BEGIN\s+(?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----'),
-    re.compile(r'(?i)Bearer\s+[A-Za-z0-9\-_\.=]{20,}'), re.compile(r'[A-Za-z0-9+/]{40,}={0,2}'),
+    re.compile(r'(?i)Bearer\s+[A-Za-z0-9\-_\.=]{20,}'),
+    re.compile(r'\bglpat-[A-Za-z0-9\-_]{20,}\b'),
+    re.compile(r'\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{20,}\b'),
+    re.compile(r'\bnpm_[A-Za-z0-9]{30,}\b'),
+    re.compile(r'\bpypi-[A-Za-z0-9_\-]{40,}\b'),
+    re.compile(r'\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b'),
+    re.compile(r'\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss)://[^/\s:@]+:[^/\s@]+@[^\s]+'),
 ]
 SECRET_KEYS = {'password', 'secret', 'token', 'api_key', 'private_key', 'access_key'}
 
@@ -70,7 +116,7 @@ def _now():
 
 def _load_config():
     try:
-        return json.loads(CONFIG_PATH.read_text())
+        return json.loads(CONFIG_PATH.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return {}
 
@@ -78,12 +124,14 @@ def _read_jsonl(path, skip_bad=True):
     records = []
     if not path.exists():
         return records
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
-            records.append(json.loads(line))
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                records.append(obj)
         except json.JSONDecodeError:
             if not skip_bad:
                 raise
@@ -91,24 +139,38 @@ def _read_jsonl(path, skip_bad=True):
 
 def _append_jsonl(path, record):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, separators=(",", ":")) + "\n")
+    with _file_lock(path):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, separators=(",", ":")) + "\n")
 
 def _write_jsonl(path, records):
-    """Atomic rewrite: write to temp file, then os.replace."""
+    """Atomic rewrite with cross-OS lock and unique temp file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r, separators=(",", ":")) + "\n")
-    os.replace(tmp, path)
+    with _file_lock(path):
+        fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                for r in records:
+                    f.write(json.dumps(r, separators=(",", ":")) + "\n")
+            os.replace(tmp, path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
 
 def _atomic_write_text(path, text):
-    """Atomic text write: write to temp file, then os.replace."""
+    """Atomic text write with cross-OS lock and unique temp file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    with _file_lock(path):
+        fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            os.replace(tmp, path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
 
 def _event_fingerprint(files_sample, git_status, session_id):
     """Content-based fingerprint for deduplication."""
@@ -191,6 +253,29 @@ def _redact_text(text):
             text = pat.sub("[REDACTED]", text)
             redacted = True
     return text, redacted
+
+def _redact_value(val):
+    if isinstance(val, str):
+        return _redact_text(val)
+    if isinstance(val, list):
+        out, flag = [], False
+        for item in val:
+            c, r = _redact_value(item)
+            out.append(c)
+            flag = flag or r
+        return out, flag
+    if isinstance(val, dict):
+        out, flag = {}, False
+        for k, v in val.items():
+            if str(k).lower() in SECRET_KEYS and v:
+                out[k] = "[REDACTED]"
+                flag = True
+            else:
+                c, r = _redact_value(v)
+                out[k] = c
+                flag = flag or r
+        return out, flag
+    return val, False
 
 def _days_filter(records, days, ts_field="ts"):
     if days is None:
@@ -436,7 +521,12 @@ def cmd_show(args):
     limit = min(args.limit or SHOW_EVENT_DEFAULT, SHOW_EVENT_MAX)
     session = [s for s in _read_jsonl(SESSIONS) if s.get("session_id") == sid]
     chks = [c for c in _read_jsonl(CHECKPOINTS) if c.get("session_id") == sid]
-    threads = [t for t in _read_jsonl(THREADS) if any(c.get("session_id") == sid for c in _read_jsonl(CHECKPOINTS) if t.get("thread_id") in c.get("open_threads", []))]
+    thread_ids = {
+        (t.get("thread_id") if isinstance(t, dict) else t)
+        for c in chks
+        for t in (c.get("open_threads") or [])
+    }
+    threads = [t for t in _read_jsonl(THREADS) if t.get("thread_id") in thread_ids]
     events = [e for e in _read_jsonl(EVENTS) if e.get("session_id") == sid]
     total = len(events)
     if total > limit:
@@ -454,10 +544,11 @@ def cmd_decisions(args):
     limit = args.limit or 5
     decisions = []
     for c in reversed(_read_jsonl(CHECKPOINTS)):
-        for d in c.get("decisions", []):
-            d["_from_checkpoint"] = c.get("id", "")
-            d["_ts"] = c.get("ts", "")
-            decisions.append(d)
+        for d in (c.get("decisions") or []):
+            item = dict(d) if isinstance(d, dict) else {"decision": str(d)}
+            item["_from_checkpoint"] = c.get("id", "")
+            item["_ts"] = c.get("ts", "")
+            decisions.append(item)
     if args.days is not None:
         cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
         decisions = [d for d in decisions if d.get("_ts", "") >= cutoff]
@@ -467,7 +558,7 @@ def cmd_decisions(args):
 
 def cmd_health(args):
     now = datetime.datetime.now(datetime.timezone.utc)
-    h = {"checked_at": _now()}
+    h: dict = {"checked_at": _now()}
     # 1. store freshness
     events = _read_jsonl(EVENTS)
     if events:
@@ -554,7 +645,7 @@ def cmd_health(args):
         h["overall"], h["state"] = "broken", "broken"
     elif h["hook_status"] in ("manual_setup_required", "file_created") or h.get("runtime_freshness_hours") is None:
         h["overall"], h["state"] = "degraded", "degraded"
-    elif h.get("store_freshness_hours") is not None and h["store_freshness_hours"] > 24:
+    elif isinstance((_sfh := h.get("store_freshness_hours")), (int, float)) and _sfh > 24:
         h["overall"], h["state"] = "healthy", "healthy-stale"
     else:
         h["overall"], h["state"] = "healthy", "healthy-active"
@@ -603,11 +694,11 @@ def cmd_repair(args):
             repaired.append(f"created directory: {d}")
     for p in [EVENTS, CHECKPOINTS, SESSIONS, THREADS]:
         if not p.exists():
-            p.write_text("")
+            _atomic_write_text(p, "")
             repaired.append(f"created empty: {p}")
         else:
-            # fix truncated trailing lines
-            lines = p.read_text().splitlines()
+            # fix truncated trailing lines under lock & atomic rewrite
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
             clean = []
             for line in lines:
                 line = line.strip()
@@ -618,14 +709,11 @@ def cmd_repair(args):
                     clean.append(line)
                 except json.JSONDecodeError:
                     repaired.append(f"removed truncated line from {p}")
-            p.write_text("\n".join(clean) + ("\n" if clean else ""))
+            _atomic_write_text(p, "\n".join(clean) + ("\n" if clean else ""))
     for p in [ACTIVE_CTX, LAST_RECALL, CUR_SESSION, HEALTH_PATH]:
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
-            if p.suffix == ".json":
-                p.write_text("{}")
-            else:
-                p.write_text("")
+            _atomic_write_text(p, "{}" if p.suffix == ".json" else "")
             repaired.append(f"created placeholder: {p}")
     _out({"repaired": repaired})
 
@@ -685,7 +773,7 @@ def cmd_regenerate(args):
     _out({"regenerated": ["active-context.json", "last-recall.md"]})
 
 def cmd_compact(args):
-    if not args.confirm:
+    if getattr(args, "dry_run", False) or not args.confirm:
         events = _read_jsonl(EVENTS)
         config = _load_config()
         retention = config.get("event_retention_days", 30)
@@ -698,7 +786,7 @@ def cmd_compact(args):
 
 def cmd_checkpoint(args):
     if args.from_json:
-        data = json.loads(Path(args.from_json).read_text())
+        data = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
     else:
         data = {"summary": args.summary or "", "changed_files": (args.files or "").split(",") if args.files else []}
     config = _load_config()
@@ -706,25 +794,18 @@ def cmd_checkpoint(args):
     if data.get("changed_files"):
         filtered, _ = _filter_paths(data["changed_files"], config)
         data["changed_files"] = filtered
-    # redact text
+    # redact text and nested dicts/lists recursively
     redacted_any = False
     if data.get("summary"):
         data["summary"], r_flag = _redact_text(data["summary"])
         redacted_any = redacted_any or r_flag
-    for list_key in ("decisions", "next_actions"):
-        if isinstance(data.get(list_key), list):
-            new_list = []
-            for item in data[list_key]:
-                if isinstance(item, str):
-                    clean_item, r_flag = _redact_text(item)
-                    redacted_any = redacted_any or r_flag
-                    new_list.append(clean_item)
-                else:
-                    new_list.append(item)
-            data[list_key] = new_list
+    for list_key in ("decisions", "next_actions", "open_threads"):
+        if list_key in data and data[list_key] is not None:
+            data[list_key], r_flag = _redact_value(data[list_key])
+            redacted_any = redacted_any or r_flag
     # load session
     try:
-        session = json.loads(CUR_SESSION.read_text())
+        session = json.loads(CUR_SESSION.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         session = {"session_id": "unknown"}
     record = {
@@ -739,14 +820,14 @@ def cmd_checkpoint(args):
     }
     # Live conflict check against existing checkpoints
     live_conflicts = []
-    cand_text = " ".join([record["summary"], *(str(d) for d in record.get("decisions", []))])
+    cand_text = " ".join([record["summary"], *(str(d) for d in (record.get("decisions") or []))])
     cand_vals = set(re.findall(r"\b(?:\d+(?:\.\d+)?|true|false|enabled|disabled|on|off)\b", cand_text.lower()))
     cand_neg = bool(set(re.findall(r"\b\w+\b", cand_text.lower())) & {"never", "no", "not", "forbidden", "mai", "vietato", "non"})
     cand_pos = bool(set(re.findall(r"\b\w+\b", cand_text.lower())) & {"always", "must", "required", "enabled", "sempre", "obbligatorio"})
     if cand_text.strip():
         import difflib  # stdlib
         for old in _read_jsonl(CHECKPOINTS):
-            old_text = " ".join([str(old.get("summary", "")), *(str(d) for d in old.get("decisions", []))])
+            old_text = " ".join([str(old.get("summary", "")), *(str(d) for d in (old.get("decisions") or []))])
             if not old_text.strip():
                 continue
             ratio = difflib.SequenceMatcher(None, cand_text.lower(), old_text.lower()).ratio()
@@ -760,7 +841,7 @@ def cmd_checkpoint(args):
 
     _append_jsonl(CHECKPOINTS, record)
     # handle open threads from checkpoint
-    for tid in data.get("open_threads", []):
+    for tid in (data.get("open_threads") or []):
         if isinstance(tid, dict):
             _append_jsonl(THREADS, tid)
         elif isinstance(tid, str):
@@ -808,7 +889,7 @@ def cmd_delete(args):
     removed = []
     for rec in records:
         rid = _record_key(rec, id_field)
-        ts = str(rec.get("ts") or rec.get("ts_opened") or rec.get("ts_start") or "")
+        ts = str(rec.get("ts") or rec.get("ts_opened") or rec.get("ts_start") or rec.get("started_at") or "")
         hit_id = bool(target_ids and rid in target_ids)
         hit_age = bool(cutoff and ts and ts < cutoff)
         hit_match = bool(match_kw and match_kw in json.dumps(rec, ensure_ascii=False).lower())
@@ -818,7 +899,7 @@ def cmd_delete(args):
             kept.append(rec)
 
     plan = {"store": store_name, "total": len(records), "to_remove": len(removed), "remaining": len(kept), "removed_ids": removed}
-    if not args.confirm:
+    if getattr(args, "dry_run", False) or not args.confirm:
         _out({"dry_run": True, "plan": plan})
         return
     _write_jsonl(path, kept)
@@ -898,7 +979,7 @@ def cmd_harmonize(args):
     )
     kept_chks = analysis.pop("_kept_chks")
     updated_threads = analysis.pop("_updated_threads")
-    if not args.confirm:
+    if getattr(args, "dry_run", False) or not args.confirm:
         _out({"dry_run": True, "plan": analysis})
         return
     _write_jsonl(CHECKPOINTS, kept_chks)
@@ -929,12 +1010,11 @@ def cmd_purge_last(args):
     events = _read_jsonl(EVENTS)
     chks = _read_jsonl(CHECKPOINTS)
     sessions = _read_jsonl(SESSIONS)
-    threads = _read_jsonl(THREADS)
     to_remove_events = [e for e in events if e.get("session_id") == target_sid]
     to_remove_chks = [c for c in chks if c.get("session_id") == target_sid]
     to_remove_sessions = [s for s in sessions if s.get("session_id") == target_sid]
     plan = {"session": target_sid, "events": len(to_remove_events), "checkpoints": len(to_remove_chks), "sessions": len(to_remove_sessions)}
-    if not args.confirm:
+    if getattr(args, "dry_run", False) or not args.confirm:
         _out({"dry_run": True, "plan": plan})
         return
     _write_jsonl(EVENTS, [e for e in events if e.get("session_id") != target_sid])
@@ -946,13 +1026,13 @@ def cmd_purge_last(args):
 
 def cmd_purge_all(args):
     plan = {"clears": ["events.jsonl", "checkpoints.jsonl", "sessions.jsonl", "open_threads.jsonl", "runtime/*", "reports/*"]}
-    if not args.confirm:
+    if getattr(args, "dry_run", False) or not args.confirm:
         _out({"dry_run": True, "plan": plan})
         return
     for p in [EVENTS, CHECKPOINTS, SESSIONS, THREADS]:
-        p.write_text("")
+        _atomic_write_text(p, "")
     for p in RUNTIME.glob("*"):
-        if p.is_file():
+        if p.is_file() and not p.name.endswith(".lock"):
             p.unlink()
     for p in REPORTS.glob("*"):
         if p.is_file() and p.name != ".gitkeep":
@@ -973,7 +1053,7 @@ def cmd_teardown(args):
         _err("manifest.json not found — falling back to prefix-based removal")
         # fallback
         plan = {"fallback": True, "paths": [str(ROOT)]}
-        if not args.confirm:
+        if getattr(args, "dry_run", False) or not args.confirm:
             _out({"dry_run": True, "plan": plan})
             return
         import shutil
@@ -981,7 +1061,7 @@ def cmd_teardown(args):
             shutil.rmtree(ROOT)
         _out({"torn_down": plan})
         return
-    manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     if manifest.get("created_by") != "ltm-power":
         _err("manifest created_by is not ltm-power — aborting")
         sys.exit(1)
@@ -995,13 +1075,13 @@ def cmd_teardown(args):
             _err(f"path outside allowlist: {p} — aborting")
             sys.exit(1)
     plan = {"files": all_paths, "managed_patches": manifest.get("managed_patches", [])}
-    if not args.confirm:
+    if getattr(args, "dry_run", False) or not args.confirm:
         _out({"dry_run": True, "plan": plan})
         return
     # remove files
     for p in all_paths:
         pp = Path(p)
-        if pp.exists():
+        if pp.is_file() or pp.is_symlink():
             pp.unlink()
     # remove directories (bottom-up)
     for d in sorted([ROOT / "bin", ROOT / "snapshots", ROOT / "reports", ROOT / "runtime", ROOT / "store", ROOT], key=lambda x: -len(str(x))):
@@ -1014,13 +1094,18 @@ def cmd_teardown(args):
             continue
         gi = Path(".gitignore")
         if gi.exists():
-            content = gi.read_text()
+            content = gi.read_text(encoding="utf-8", errors="replace")
             start = patch.get("start_delimiter", "")
             end = patch.get("end_delimiter", "")
-            if start in content and end in content:
-                before = content[:content.index(start)]
-                after = content[content.index(end) + len(end):]
-                gi.write_text((before + after).strip() + "\n")
+            if start and end and start in content and end in content:
+                si = content.index(start)
+                ei = content.find(end, si + len(start))
+                if ei != -1:
+                    before = content[:si]
+                    after = content[ei + len(end):]
+                    gi.write_text((before + after).strip() + "\n", encoding="utf-8", newline="\n")
+                else:
+                    _err(f"gitignore delimiters malformed — remove manually: {start} ... {end}")
             else:
                 _err(f"gitignore delimiters not found — remove manually: {start} ... {end}")
     _out({"torn_down": plan})

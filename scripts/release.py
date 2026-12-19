@@ -19,7 +19,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SETUP_PY = REPO_ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
@@ -143,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     try:
-        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        sys.path.insert(0, str(REPO_ROOT / "harnkit" / "resources"))
         from ai_kit_log import run_logged  # noqa: WPS433
 
         raise SystemExit(run_logged("release.py", main))

@@ -158,10 +158,10 @@ Opzioni CLI: `--team-git-url`, `--team-branch`, `--team-subdir`, `--author`, `--
 
 - **Avvio**: scrivi `"INIZIO SESSIONE"` per caricare `ltm/runtime/`, `docs/` e attivare tutte le direttive.
 - **Chiusura**: scrivi `"FINE SESSIONE"` per aggiornare `docs/`, salvare checkpoint LTM, valutare/promuovere `tmp/` e verificare se svecchiare backup > 7 giorni.
-- **Gestione memoria LTM (Web UI, cancellazione, riarmonizzazione)**:
-  - Apri Web UI: `python ltm/bin/ltm_web.py` (`http://127.0.0.1:8765/`)
-  - Cancellazione selettiva: `python ltm/bin/ltm.py delete --store checkpoints --ids <id> --confirm`
-  - Riarmonizzazione anti-bloat/conflitti: `python ltm/bin/ltm.py harmonize --keep-last 20 --compact --confirm`
+- **Gestione memoria LTM (Web UI unificata, cancellazione, riarmonizzazione)**:
+  - Apri Console: `harnkit ui --tab ltm` (`http://127.0.0.1:8765/`)
+  - Cancellazione selettiva: `python .harnkit/ltm/bin/ltm.py delete --store checkpoints --ids <id> --confirm`
+  - Riarmonizzazione anti-bloat/conflitti: `python .harnkit/ltm/bin/ltm.py harmonize --keep-last 20 --compact --confirm`
 
 ---
 

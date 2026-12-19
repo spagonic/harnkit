@@ -1,0 +1,61 @@
+# HARNKIT dev/CI static analysis configuration.
+# Runtime remains 100% Python stdlib-only (zero runtime dependencies).
+
+[tool.ruff]
+target-version = "py310"
+line-length = 140
+exclude = [
+    ".git",
+    "__pycache__",
+    "dist",
+    "build",
+    "tmp",
+    ".harnkit",
+    "ltm",
+]
+
+[tool.ruff.lint]
+# High-signal bug, undefined-name, flake8-bugbear, and Bandit security (S) checks.
+select = ["E9", "F", "B", "S"]
+ignore = [
+    "B007",  # Unused loop control variable
+    "B011",  # Do not assert False
+    "B904",  # raise ... from err (style preference)
+    "S101",  # assert used in selftests/tests
+    "S110",  # try-except-pass on best-effort cleanup
+    "S112",  # try-except-continue on best-effort scans
+    "S603",  # subprocess calls intentionally use shell=False
+    "S607",  # partial executable path (git, gh, pwsh) intentionally resolved via PATH
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F841", "S310"]
+
+[tool.coverage.run]
+source = ["harnkit", "team-memory-mcp"]
+parallel = true
+patch = ["subprocess"]
+omit = [
+    "*/__pycache__/*",
+    "scripts/*",
+]
+
+[tool.coverage.report]
+show_missing = false
+skip_empty = true
+omit = ["scripts/*"]
+
+[tool.pyright]
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+include = ["harnkit", "team-memory-mcp", "scripts"]
+exclude = [
+    "**/__pycache__",
+    "dist",
+    "build",
+    "tmp",
+    "ltm",
+    ".harnkit",
+]
+reportMissingImports = "warning"
+reportMissingModuleSource = "none"

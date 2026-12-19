@@ -19,41 +19,69 @@ from pathlib import Path
 
 
 def check_syntax(root: Path) -> None:
-    targets = [
-        root / "harnkit" / "scripts" / "ai_kit.py",
-        root / "harnkit" / "scripts" / "ai_kit_setup.py",
-        root / "harnkit" / "scripts" / "check_install.py",
-        root / "harnkit" / "scripts" / "hooks_mgr.py",
-        root / "harnkit" / "scripts" / "self_update.py",
-        root / "harnkit" / "resources" / "ai_kit_log.py",
-        root / "harnkit" / "resources" / "observability_web.py",
-        root / "harnkit" / "resources" / "backup.py",
-        root / "harnkit" / "resources" / "ltm.py",
-        root / "harnkit" / "resources" / "ltm_web.py",
-        root / "ltm" / "bin" / "ltm.py",
-        root / "ltm" / "bin" / "ltm_web.py",
-        root / "team-memory-mcp" / "server.py",
-        root / "scripts" / "backup.py",
-        root / "scripts" / "build_dist.py",
-    ]
-    for path in targets:
+    skip_parts = {".git", "__pycache__", "tmp", ".venv", "venv", "node_modules", "dist", "build", "backup"}
+    for path in sorted(root.rglob("*.py")):
+        if path.is_symlink() or any(part in skip_parts for part in path.parts):
+            continue
         py_compile.compile(str(path), doraise=True)
+
+
+def check_resource_parity(root: Path) -> None:
+    pairs = [
+        (root / ".harnkit" / "scripts" / "harnkit_ui.py", root / "harnkit" / "resources" / "harnkit_ui.py"),
+        (root / ".harnkit" / "scripts" / "ai_kit_log.py", root / "harnkit" / "resources" / "ai_kit_log.py"),
+        (root / ".harnkit" / "scripts" / "backup.py", root / "harnkit" / "resources" / "backup.py"),
+        (root / ".harnkit" / "scripts" / "backup_web.py", root / "harnkit" / "resources" / "backup_web.py"),
+        (root / ".harnkit" / "scripts" / "observability_web.py", root / "harnkit" / "resources" / "observability_web.py"),
+        (root / ".harnkit" / "scripts" / "secret_guard.py", root / "harnkit" / "resources" / "secret_guard.py"),
+        (root / ".harnkit" / "ltm" / "bin" / "ltm.py", root / "harnkit" / "resources" / "ltm.py"),
+        (root / ".harnkit" / "ltm" / "bin" / "ltm_web.py", root / "harnkit" / "resources" / "ltm_web.py"),
+    ]
+    drifted = [
+        f"{a.relative_to(root)} != {b.relative_to(root)}"
+        for a, b in pairs
+        if a.is_file() and b.is_file()
+        and a.read_bytes().replace(b"\r\n", b"\n") != b.read_bytes().replace(b"\r\n", b"\n")
+    ]
+    if drifted:
+        raise AssertionError(f"Duplicate resource drift detected: {drifted}")
 
 
 def check_zip_parity(root: Path) -> int:
     zip_path = root / "dist" / "harnkit.zip"
     if not zip_path.exists():
         raise FileNotFoundError(f"Missing distribution archive: {zip_path}")
+    expected: set[str] = set()
+    for top_doc in ("README.md", "INSTALL.md", "LICENSE"):
+        p = root / top_doc
+        if p.exists() and not p.is_symlink():
+            expected.add(top_doc)
+    for folder_name in ("harnkit", "caveman", "team-memory-mcp"):
+        folder = root / folder_name
+        if not folder.exists():
+            continue
+        for item in folder.rglob("*"):
+            if (
+                item.is_file()
+                and not item.is_symlink()
+                and "__pycache__" not in item.parts
+                and item.suffix not in (".pyc", ".pyo")
+                and item.name != ".DS_Store"
+            ):
+                expected.add(str(item.relative_to(root)).replace("\\", "/"))
     with zipfile.ZipFile(zip_path) as zf:
         names = zf.namelist()
+        name_set = set(names)
+        missing = sorted(expected - name_set)
+        extra = sorted(name_set - expected)
         diffs = [
             name
             for name in names
             if not (root / name).exists()
             or zf.read(name).replace(b"\r\n", b"\n") != (root / name).read_bytes().replace(b"\r\n", b"\n")
         ]
-    if diffs:
-        raise AssertionError(f"dist/harnkit.zip out of sync: {diffs}")
+    if missing or extra or diffs:
+        raise AssertionError(f"dist/harnkit.zip out of sync: missing={missing} extra={extra} diffs={diffs}")
     return len(names)
 
 
@@ -279,11 +307,12 @@ def main() -> int:
     root = args.root.resolve()
 
     check_syntax(root)
+    check_resource_parity(root)
     zip_count = check_zip_parity(root)
     check_setup_e2e(root)
     check_legacy_migration_e2e(root)
     check_custom_tmp_dir_e2e(root)
-    print(f"[OK] syntax=pass zip_files={zip_count} zip_parity=pass setup_e2e=pass legacy_migration_e2e=pass custom_tmp_dir_e2e=pass")
+    print(f"[OK] syntax=pass resource_parity=pass zip_files={zip_count} zip_parity=pass setup_e2e=pass legacy_migration_e2e=pass custom_tmp_dir_e2e=pass")
     return 0
 
 

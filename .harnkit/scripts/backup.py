@@ -101,6 +101,20 @@ def parse_timestamp(dir_name: str, fallback_ts: float) -> dt.datetime:
     return dt.datetime.fromtimestamp(fallback_ts)
 
 
+def _read_custom_tmp_dir(project_root: Path) -> str:
+    for rel in (".harnkit/config.json", ".ai-kit.json"):
+        cfg_path = project_root / rel
+        if cfg_path.is_file():
+            try:
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                raw = str(data.get("tmp_dir", "")).strip().replace("\\", "/").strip("/")
+                if raw and ".." not in raw.split("/"):
+                    return raw
+            except (OSError, json.JSONDecodeError):
+                pass
+    return ""
+
+
 def get_backup_entries(container: Path, retention_days: int) -> list[dict[str, Any]]:
     if not container.is_dir():
         return []
@@ -108,7 +122,7 @@ def get_backup_entries(container: Path, retention_days: int) -> list[dict[str, A
     cutoff = now - dt.timedelta(days=retention_days)
     entries: list[dict[str, Any]] = []
     for d in sorted((p for p in container.iterdir() if p.is_dir()), key=lambda p: p.name):
-        ts = parse_timestamp(d.name, d.stat().st_ctime)
+        ts = parse_timestamp(d.name, d.stat().st_mtime)
         age_days = round((now - ts).total_seconds() / 86400.0, 2)
         entries.append(
             {
@@ -138,10 +152,15 @@ def create_backup(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     copied = 0
+    custom_tmp = _read_custom_tmp_dir(project_root)
+    rel_excludes = EXCLUDED_REL_PREFIXES + ((custom_tmp,) if custom_tmp else ())
     if files:
         for raw in files:
             p = Path(raw)
-            full = p.resolve() if p.is_absolute() else (project_root / p).resolve()
+            cand = p if p.is_absolute() else (project_root / p)
+            if cand.is_symlink():
+                continue
+            full = cand.resolve()
             if full.is_file():
                 try:
                     rel = full.relative_to(project_root)
@@ -153,17 +172,22 @@ def create_backup(
                 copied += 1
     else:
         for item in project_root.rglob("*"):
-            if not item.is_file():
+            if item.is_symlink() or not item.is_file():
+                continue
+            try:
+                resolved = item.resolve()
+                resolved.relative_to(project_root)
+            except (OSError, ValueError):
                 continue
             rel = item.relative_to(project_root)
             rel_posix = rel.as_posix()
             if any(part in EXCLUDED_DIRS for part in rel.parts):
                 continue
-            if any(rel_posix.startswith(f"{pref}/") for pref in EXCLUDED_REL_PREFIXES):
+            if any(rel_posix == pref or rel_posix.startswith(f"{pref}/") for pref in rel_excludes):
                 continue
             dest = target_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, dest)
+            shutil.copy2(resolved, dest)
             copied += 1
 
     meta = {
@@ -200,6 +224,9 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Preview --prune without deleting")
     args = parser.parse_args()
 
+    if args.retention_days < 0:
+        print(json.dumps({"error": "--retention-days must be >= 0"}))
+        return 2
     project_root = resolve_project_root(args.project)
     container = get_backup_container(project_root, args.backup_root)
 
@@ -243,9 +270,16 @@ def main() -> int:
         entries = get_backup_entries(container, args.retention_days)
         old = [e for e in entries if e["older_than_7"]]
         removed: list[str] = []
+        container_resolved = container.resolve()
         for item in old:
+            raw_p = Path(item["path"])
+            if raw_p.is_symlink():
+                continue
+            target = raw_p.resolve()
+            if target.parent != container_resolved:
+                continue
             if not args.dry_run:
-                shutil.rmtree(item["path"])
+                shutil.rmtree(target)
             removed.append(item["name"])
         print(
             json.dumps(

@@ -13,15 +13,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
-import webbrowser
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -390,22 +385,28 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 def _ltm_dir(project_root: Path) -> Path:
     hk_ltm = project_root / ".harnkit" / "ltm"
-    if (hk_ltm / "bin" / "ltm.py").is_file() or hk_ltm.is_dir():
+    if (hk_ltm / "bin" / "ltm.py").is_file():
         return hk_ltm
-    return project_root / "ltm"
+    if (project_root / "ltm" / "bin" / "ltm.py").is_file():
+        return project_root / "ltm"
+    return hk_ltm if hk_ltm.is_dir() else project_root / "ltm"
 
 
 def run_ltm(project_root: Path, *args: str) -> dict[str, Any]:
     ltm_py = _ltm_dir(project_root) / "bin" / "ltm.py"
-    proc = subprocess.run(
-        [sys.executable, str(ltm_py), *args],
-        cwd=str(project_root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(ltm_py), *args],
+            cwd=str(project_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"rc": 124, "error": "ltm.py timed out after 30s"}
     out = proc.stdout.strip() or proc.stderr.strip()
     for line in reversed(out.splitlines()):
         line = line.strip()
@@ -439,73 +440,52 @@ def collect_state(project_root: Path) -> dict[str, Any]:
 
 
 def render_html(static_data: dict[str, Any] | None = None) -> str:
-    payload = json.dumps(static_data, ensure_ascii=False) if static_data is not None else "null"
+    payload = (
+        json.dumps(static_data, ensure_ascii=False).replace("</", "<\\/")
+        if static_data is not None
+        else "null"
+    )
     return HTML_TEMPLATE.replace("__STATIC_DATA__", payload)
 
 
-def make_handler(project_root: Path):
-    class Handler(BaseHTTPRequestHandler):
-        def _send_json(self, data: Any, status: int = 200) -> None:
-            raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    del qs
+    if path == "/api/state":
+        return 200, collect_state(ctx["project_root"])
+    return 404, {"error": "not found"}
 
-        def _send_html(self, html: str) -> None:
-            raw = html.encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
 
-        def do_GET(self) -> None:
-            path = urlparse(self.path).path
-            if path in ("/", "/index.html"):
-                self._send_html(render_html(None))
-            elif path == "/api/state":
-                self._send_json(collect_state(project_root))
-            else:
-                self._send_json({"error": "not found"}, status=404)
-
-        def do_POST(self) -> None:
-            path = urlparse(self.path).path
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except json.JSONDecodeError:
-                self._send_json({"error": "invalid json"}, status=400)
-                return
-
-            if path == "/api/delete":
-                store = str(body.get("store", "checkpoints"))
-                ids = [str(i) for i in (body.get("ids") or []) if str(i).strip()]
-                if not ids:
-                    self._send_json({"error": "no ids provided"}, status=400)
-                    return
-                res = run_ltm(project_root, "delete", "--store", store, "--ids", *ids, "--confirm")
-                self._send_json(res)
-            elif path == "/api/harmonize":
-                cmd = ["harmonize", "--keep-last", str(int(body.get("keep_last", 20)))]
-                if body.get("resolve_threads"):
-                    cmd.append("--resolve-threads")
-                if body.get("compact"):
-                    cmd.append("--compact")
-                if body.get("confirm"):
-                    cmd.append("--confirm")
-                else:
-                    cmd.append("--dry-run")
-                self._send_json(run_ltm(project_root, *cmd))
-            else:
-                self._send_json({"error": "not found"}, status=404)
-
-        def log_message(self, format: str, *args: Any) -> None:
-            return
-
-    return Handler
+def handle_post(path: str, body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    project_root: Path = ctx["project_root"]
+    if path == "/api/delete":
+        store = str(body.get("store", "checkpoints"))
+        if store not in {"checkpoints", "threads", "sessions", "events"}:
+            return 400, {"error": "invalid store"}
+        raw_ids = body.get("ids")
+        if not isinstance(raw_ids, list):
+            return 400, {"error": "ids must be a list"}
+        ids = [str(i).strip() for i in raw_ids if str(i).strip()]
+        if not ids:
+            return 400, {"error": "no ids provided"}
+        if any(i.startswith("-") for i in ids):
+            return 400, {"error": "invalid id"}
+        return 200, run_ltm(project_root, "delete", "--store", store, "--ids", *ids, "--confirm")
+    if path == "/api/harmonize":
+        try:
+            keep_last = max(0, int(body.get("keep_last", 20)))
+        except (TypeError, ValueError):
+            return 400, {"error": "invalid keep_last"}
+        cmd = ["harmonize", "--keep-last", str(keep_last)]
+        if body.get("resolve_threads"):
+            cmd.append("--resolve-threads")
+        if body.get("compact"):
+            cmd.append("--compact")
+        if body.get("confirm"):
+            cmd.append("--confirm")
+        else:
+            cmd.append("--dry-run")
+        return 200, run_ltm(project_root, *cmd)
+    return 404, {"error": "not found"}
 
 
 def resolve_project(explicit: str) -> Path:
@@ -542,18 +522,11 @@ def main() -> int:
         print(json.dumps({"exported": str(out_path)}))
         return 0
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(project_root))
-    url = f"http://127.0.0.1:{args.port}/"
-    print(f"AI-KIT LTM Web UI running at {url} (Ctrl+C to stop)")
-    if not args.no_browser and not os.environ.get("CI"):
-        webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
+    from harnkit_ui import main as ui_main  # noqa: WPS433
+    ui_argv = ["--project", str(project_root), "--tab", "ltm", "--port", str(args.port), "--lang", args.lang]
+    if args.no_browser:
+        ui_argv.append("--no-browser")
+    return ui_main(ui_argv)
 
 
 if __name__ == "__main__":

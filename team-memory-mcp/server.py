@@ -8,6 +8,7 @@ using any separate Git repository (or dedicated branch) as a live shared backend
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +70,7 @@ class GitMemoryBackend:
         cache_dir: str | None = None,
         author: str | None = None,
         subdir: str = "",
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         if not git_url:
             raise ValueError(
@@ -75,28 +78,46 @@ class GitMemoryBackend:
             )
         self.git_url = git_url
         self.branch = branch or "main"
+        if self.branch.startswith("-") or ".." in self.branch or any(c.isspace() for c in self.branch):
+            raise ValueError(f"Invalid branch name: {self.branch!r}")
         self.subdir = subdir.strip("/\\")
         if cache_dir:
             self.cache_dir = Path(cache_dir).expanduser().resolve()
         else:
             key = hashlib.sha256(f"{git_url}::{self.branch}".encode("utf-8")).hexdigest()[:12]
             self.cache_dir = Path.home() / ".cache" / "ai-kit-team-memory" / key
+        if self.subdir:
+            candidate_docs = (self.cache_dir / self.subdir).resolve()
+            if not candidate_docs.is_relative_to(self.cache_dir.resolve()):
+                raise ValueError(f"TEAM_MEMORY_SUBDIR escapes cache_dir: {subdir!r}")
         self._explicit_author = author
+        self._extra_env = dict(extra_env or {})
 
     @property
     def docs_root(self) -> Path:
-        return self.cache_dir / self.subdir if self.subdir else self.cache_dir
+        if not self.subdir:
+            return self.cache_dir
+        resolved = (self.cache_dir / self.subdir).resolve()
+        if not resolved.is_relative_to(self.cache_dir.resolve()):
+            raise ValueError(f"TEAM_MEMORY_SUBDIR escapes cache_dir: {self.subdir!r}")
+        return resolved
 
     def _run_git(self, *args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=str(cwd or self.cache_dir),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        git_env = {**os.environ, **self._extra_env, "GIT_TERMINAL_PROMPT": "0"}
+        try:
+            proc = subprocess.run(
+                ["git", *args],
+                cwd=str(cwd or self.cache_dir),
+                env=git_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise GitError(f"git {' '.join(args)} timed out after 60s") from exc
         if check and proc.returncode != 0:
             raise GitError(f"git {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
         return proc
@@ -119,7 +140,7 @@ class GitMemoryBackend:
         name = self._run_git("config", "user.name", check=False).stdout.strip()
         email = self._run_git("config", "user.email", check=False).stdout.strip()
         if not name:
-            self._run_git("config", "user.name", self.resolve_author())
+            self._run_git("config", "--", "user.name", self.resolve_author())
         if not email:
             safe_user = slugify(self.resolve_author(), 20)
             self._run_git("config", "user.email", f"{safe_user}@ai-kit.local")
@@ -132,16 +153,24 @@ class GitMemoryBackend:
         """Clone or initialize the local cache repository on the configured branch."""
         if not (self.cache_dir / ".git").exists():
             self.cache_dir.parent.mkdir(parents=True, exist_ok=True)
+            if self.cache_dir.exists() and any(self.cache_dir.iterdir()):
+                raise GitError(f"Refusing to delete non-empty non-Git cache_dir: {self.cache_dir}")
             if self.cache_dir.exists():
                 shutil.rmtree(self.cache_dir)
-            clone = subprocess.run(
-                ["git", "clone", self.git_url, str(self.cache_dir)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            git_env = {**os.environ, **self._extra_env, "GIT_TERMINAL_PROMPT": "0"}
+            try:
+                clone = subprocess.run(
+                    ["git", "clone", "--", self.git_url, str(self.cache_dir)],
+                    env=git_env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise GitError("git clone timed out after 60s") from exc
             if clone.returncode != 0:
                 raise GitError(f"git clone failed: {clone.stderr.strip() or clone.stdout.strip()}")
 
@@ -156,7 +185,10 @@ class GitMemoryBackend:
                     self._run_git("checkout", self.branch)
                 else:
                     self._run_git("checkout", "-b", self.branch, f"origin/{self.branch}")
-            self._run_git("pull", "--rebase", "origin", self.branch)
+            reb = self._run_git("pull", "--rebase", "origin", self.branch, check=False)
+            if reb.returncode != 0:
+                self._run_git("rebase", "--abort", check=False)
+                raise GitError(f"git pull --rebase origin {self.branch} failed: {reb.stderr.strip() or reb.stdout.strip()}")
         else:
             # Empty repo or new branch not yet pushed
             if current != self.branch:
@@ -168,10 +200,17 @@ class GitMemoryBackend:
                     self._run_git("checkout", "-B", self.branch)
 
     def sync_pull(self) -> None:
+        with self._cache_lock():
+            self._sync_pull_locked()
+
+    def _sync_pull_locked(self) -> None:
         self.ensure_repo()
         if self._remote_has_branch():
             self._run_git("clean", "-fd", check=False)
-            self._run_git("pull", "--rebase", "origin", self.branch)
+            reb = self._run_git("pull", "--rebase", "origin", self.branch, check=False)
+            if reb.returncode != 0:
+                self._run_git("rebase", "--abort", check=False)
+                raise GitError(f"git pull --rebase origin {self.branch} failed: {reb.stderr.strip() or reb.stdout.strip()}")
 
     def ensure_base_files(self) -> list[str]:
         root = self.docs_root
@@ -204,6 +243,8 @@ class GitMemoryBackend:
 
     def _scan_paths_for_secrets(self, rel_paths: list[str]) -> list[dict[str, Any]]:
         for cand in (
+            Path(__file__).resolve().parent.parent / "harnkit" / "resources",
+            Path.home() / ".agents" / "skills" / "harnkit" / "resources",
             Path(__file__).resolve().parent.parent / "ai-kit" / "resources",
             Path.home() / ".agents" / "skills" / "ai-kit" / "resources",
         ):
@@ -216,9 +257,15 @@ class GitMemoryBackend:
         # Minimal fallback if secret_guard.py is not installed alongside server.py
         pats = [
             ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
-            ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b")),
+            ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b")),
+            ("gitlab_pat", re.compile(r"\bglpat-[A-Za-z0-9\-_]{20,}\b")),
             ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+            ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
+            ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z\-]{10,}\b")),
             ("stripe_live_key", re.compile(r"\bsk_live_[0-9A-Za-z]{16,}\b")),
+            ("openai_like_key", re.compile(r"\bsk-[A-Za-z0-9\-_]{24,}\b")),
+            ("db_connection_uri", re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss)://[^/\s:@]+:[^/\s@]+@[^\s]+")),
+            ("bearer_token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-_\.=]{20,}\b")),
         ]
         findings: list[dict[str, Any]] = []
         for rp in rel_paths:
@@ -230,11 +277,62 @@ class GitMemoryBackend:
                         findings.append({"source": rp, "kind": kind})
         return findings
 
+    @contextlib.contextmanager
+    def _cache_lock(self, timeout: float = 15.0):
+        """Best-effort cross-OS advisory lock on the shared MCP Git cache."""
+        lock_path = self.cache_dir.parent / f".{self.cache_dir.name}.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(lock_path, "a+", encoding="utf-8")
+        locked = False
+        deadline = time.monotonic() + timeout
+        try:
+            while not locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.05)
+            if not locked:
+                raise GitError("Timed out acquiring MCP cache lock")
+            yield
+        finally:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            fh.close()
+
     def commit_and_push(self, rel_paths: list[str], message: str) -> str:
-        """Stage paths, block secrets, commit, and push with rebase/fallback-branch retry."""
+        """Stage paths, block secrets, commit, and push with lock, rebase, and PR/conflict fallback."""
+        with self._cache_lock():
+            return self._commit_and_push_locked(rel_paths, message)
+
+    def _commit_and_push_locked(self, rel_paths: list[str], message: str) -> str:
         findings = self._scan_paths_for_secrets(rel_paths)
         if findings:
-            self._run_git("checkout", "--", *rel_paths, check=False)
+            for rp in rel_paths:
+                tracked = self._run_git("ls-files", "--error-unmatch", "--", rp, check=False).returncode == 0
+                if tracked:
+                    self._run_git("checkout", "--", rp, check=False)
+                else:
+                    fp = self.cache_dir / rp
+                    if fp.is_file() or fp.is_symlink():
+                        fp.unlink(missing_ok=True)
             kinds = ", ".join(sorted({str(f.get("kind", "secret")) for f in findings}))
             raise GitError(f"Secret/PII detected ({kinds}) in team-memory payload; commit/push blocked.")
 
@@ -253,7 +351,7 @@ class GitMemoryBackend:
                     )
             else:
                 raise GitError(f"git add failed ({add_res.returncode}): {err_detail}")
-        status = self._run_git("status", "--porcelain").stdout.strip()
+        status = self._run_git("diff", "--cached", "--name-only").stdout.strip()
         if not status:
             return "no_changes"
 
@@ -264,7 +362,16 @@ class GitMemoryBackend:
             if push.returncode == 0:
                 sha = self._run_git("rev-parse", "--short", "HEAD").stdout.strip()
                 return sha
+            err_low = (push.stderr + "\n" + push.stdout).lower()
+            if any(tok in err_low for tok in ("protected branch", "gh006", "repository rule violations", "push declined")):
+                pr_branch = f"{self.branch}-pr-{slugify(self.resolve_author(), 12)}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+                self._run_git("checkout", "-b", pr_branch)
+                self._run_git("push", "-u", "origin", pr_branch)
+                self._run_git("checkout", self.branch)
+                self._run_git("reset", "--hard", f"origin/{self.branch}")
+                return f"pr_branch:{pr_branch}"
             if attempt < 2 and self._remote_has_branch():
+                time.sleep(0.5 * (2 ** attempt))
                 reb = self._run_git("pull", "--rebase", "origin", self.branch, check=False)
                 if reb.returncode != 0:
                     self._run_git("rebase", "--abort", check=False)
@@ -321,6 +428,7 @@ class GitMemoryBackend:
                 if p.exists():
                     target_files.append(p)
 
+        limit = max(1, min(30, int(limit or 10)))
         matches: list[dict[str, str]] = []
         for path in target_files:
             if not path.exists():
@@ -397,7 +505,7 @@ class GitMemoryBackend:
         dec_file.write_text(text, encoding="utf-8")
         rel = str(dec_file.relative_to(self.cache_dir)).replace("\\", "/")
         sha = self.commit_and_push(list(dict.fromkeys([*created, rel])), f"docs(adr): add {adr_id} - {safe_title[:60]}")
-        res = {"id": adr_id, "file": rel, "commit": sha}
+        res: dict[str, Any] = {"id": adr_id, "file": rel, "commit": sha}
         if conflicts:
             res["conflicts"] = conflicts
         return res
@@ -433,7 +541,7 @@ class GitMemoryBackend:
         les_file.write_text(text.rstrip() + "\n" + entry, encoding="utf-8")
         rel = str(les_file.relative_to(self.cache_dir)).replace("\\", "/")
         sha = self.commit_and_push(list(dict.fromkeys([*created, rel])), f"docs(lesson): {safe_title[:60]}")
-        res = {"title": safe_title, "file": rel, "commit": sha}
+        res: dict[str, Any] = {"title": safe_title, "file": rel, "commit": sha}
         if conflicts:
             res["conflicts"] = conflicts
         return res
@@ -536,34 +644,58 @@ class GitMemoryBackend:
             raise ValueError(f"Project path does not exist: {project_path}")
 
         target_docs = proj / "docs"
-        target_docs.mkdir(exist_ok=True)
+        if not dry_run:
+            target_docs.mkdir(exist_ok=True)
         root = self.docs_root
+        root_res = root.resolve()
+        target_res = target_docs.resolve()
 
         synced: list[str] = []
         sync_files = ["decisions.md", "lessons.md", "architecture.md", "runbook.md", "glossary.md", "security.md"]
         for name in sync_files:
             src = root / name
-            if src.exists():
+            if src.exists() and not src.is_symlink():
+                try:
+                    if not src.resolve().is_relative_to(root_res):
+                        continue
+                except OSError:
+                    continue
                 dest = target_docs / name
+                if dest.is_symlink():
+                    continue
                 src_text = src.read_text(encoding="utf-8", errors="replace")
                 dest_text = dest.read_text(encoding="utf-8", errors="replace") if dest.exists() else None
                 if src_text != dest_text:
                     if not dry_run:
-                        dest.write_text(src_text, encoding="utf-8")
+                        dest.write_text(src_text, encoding="utf-8", newline="\n")
                     synced.append(f"docs/{name}")
 
         handoffs_src = root / "handoffs"
-        if handoffs_src.exists():
+        if handoffs_src.exists() and not handoffs_src.is_symlink():
             handoffs_dest = target_docs / "handoffs"
             if not dry_run:
                 handoffs_dest.mkdir(exist_ok=True)
             for src in sorted(handoffs_src.glob("*.md")):
+                if src.is_symlink():
+                    continue
+                try:
+                    if not src.resolve().is_relative_to(root_res):
+                        continue
+                except OSError:
+                    continue
                 dest = handoffs_dest / src.name
+                if dest.is_symlink():
+                    continue
+                try:
+                    if not dest.resolve().is_relative_to(target_res):
+                        continue
+                except OSError:
+                    continue
                 src_text = src.read_text(encoding="utf-8", errors="replace")
                 dest_text = dest.read_text(encoding="utf-8", errors="replace") if dest.exists() else None
                 if src_text != dest_text:
                     if not dry_run:
-                        dest.write_text(src_text, encoding="utf-8")
+                        dest.write_text(src_text, encoding="utf-8", newline="\n")
                     synced.append(f"docs/handoffs/{src.name}")
 
         return {"project": str(proj), "dry_run": dry_run, "synced_files": synced}
@@ -666,20 +798,28 @@ class MCPServer:
 
     @staticmethod
     def _negotiate_protocol(params: dict[str, Any], default: str = PROTOCOL_VERSION) -> str:
-        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        raw_meta = params.get("_meta")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         requested = params.get("protocolVersion") or meta.get("protocolVersion") or ""
         if requested in SUPPORTED_PROTOCOLS:
             return str(requested)
-        return requested or default
+        return default
 
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        if not isinstance(req, dict):
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
         method = req.get("method")
         req_id = req.get("id")
-        params = req.get("params") or {}
-        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        params = req.get("params")
+        if params is None:
+            params = {}
+        elif not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params"}}
+        raw_meta = params.get("_meta")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
 
         # Notifications have no id and require no response
-        if req_id is None:
+        if "id" not in req:
             return None
 
         if method == "server/discover":
@@ -719,6 +859,8 @@ class MCPServer:
 
         if method == "tools/call":
             name = params.get("name")
+            if not isinstance(name, str) or not name:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid tool name"}}
             args = params.get("arguments") or {}
             try:
                 result = self._dispatch_tool(name, args)
@@ -871,7 +1013,7 @@ def run_selftest() -> int:
                 "arguments": {
                     "title": "Redact tokens before Git push",
                     "area": "security",
-                    "symptom": "ghp_123456789012345678901234567890 leaked in note",
+                    "symptom": ("ghp_" + "1234567890" * 3) + " leaked in note",
                     "root_cause": "Unfiltered text written to docs.",
                     "workaround": "Run redact_secrets before write.",
                 },
@@ -900,6 +1042,7 @@ def run_selftest() -> int:
             "method": "tools/call",
             "params": {"name": "team_recall", "arguments": {"query": "Git-backed"}},
         })
+        assert rec is not None
         rec_payload = json.loads(rec["result"]["content"][0]["text"])
         assert rec_payload["count"] >= 1
 
@@ -909,6 +1052,7 @@ def run_selftest() -> int:
             "method": "tools/call",
             "params": {"name": "team_sync_to_project_docs", "arguments": {"project_path": str(proj_dir)}},
         })
+        assert sync is not None
         sync_payload = json.loads(sync["result"]["content"][0]["text"])
         assert "docs/decisions.md" in sync_payload["synced_files"]
         assert "[REDACTED]" in (proj_dir / "docs" / "lessons.md").read_text(encoding="utf-8")
@@ -956,8 +1100,9 @@ def build_backend_from_env(args: argparse.Namespace) -> GitMemoryBackend:
 def _ensure_utf8_stdio() -> None:
     """Force UTF-8 on stdio streams so Windows cp1252 consoles never crash on Unicode."""
     for stream in (sys.stdin, sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+        _reconf = getattr(stream, "reconfigure", None)
+        if callable(_reconf):
+            _reconf(encoding="utf-8", errors="replace")
 
 
 def main() -> int:

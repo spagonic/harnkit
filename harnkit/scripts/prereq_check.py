@@ -96,7 +96,7 @@ def install_hint(tool: str, os_name: str) -> str:
             "linux": 'git config --global user.name "Tuo Nome" && git config --global user.email "tuo@email.com"',
         },
         "gh": {
-            "windows": "winget install GitHub.cli && gh auth login",
+            "windows": "winget install GitHub.cli; gh auth login",
             "macos": "brew install gh && gh auth login",
             "linux": "sudo apt install -y gh && gh auth login  (vedi https://cli.github.com/)",
         },
@@ -190,6 +190,9 @@ def main() -> int:
     lang = detect_lang(args.lang)
     report = run_prereq_checks(args.skills_root)
     report["lang"] = lang
+    _reconf = getattr(sys.stdout, "reconfigure", None)
+    if callable(_reconf):
+        _reconf(encoding="utf-8", errors="replace")
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

@@ -121,7 +121,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("project_vscode_mcp_json", chk.stdout)
 
     def test_02_backup_create_list_check_old_and_prune(self) -> None:
-        backup_py = ROOT / "scripts" / "backup.py"
+        backup_py = ROOT / "harnkit" / "resources" / "backup.py"
         with tempfile.TemporaryDirectory(prefix="aikit-bk-") as tmp:
             tmp_path = Path(tmp)
             proj = tmp_path / "proj"
@@ -173,7 +173,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             loc_path = Path(json.loads(loc_res.stdout)["backup_path"])
             self.assertEqual(loc_path.parent.resolve(), (proj / ".ai-kit-backup").resolve())
 
-            sys.path.insert(0, str(ROOT / "scripts"))
+            sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
             import backup_web  # noqa: WPS433
             entries, allowed = backup_web.collect_backups(bk_root, proj)
             self.assertTrue(any(e["scope"] == "local" and e["reason"] == "local-test" for e in entries))
@@ -181,7 +181,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
             html_out = tmp_path / "backups.html"
             subprocess.run(
-                [sys.executable, str(ROOT / "scripts" / "backup_web.py"), "--project", str(proj), "--backup-root", str(bk_root), "--export-html", str(html_out)],
+                [sys.executable, str(ROOT / "harnkit" / "resources" / "backup_web.py"), "--project", str(proj), "--backup-root", str(bk_root), "--export-html", str(html_out)],
                 capture_output=True, text=True, check=True,
             )
             self.assertIn("AI-KIT Backup Manager", html_out.read_text(encoding="utf-8"))
@@ -232,17 +232,18 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertEqual(len(harm_json["harmonized"]["conflicts"]), 1)
 
             # Test ltm_web HTTP API on ephemeral port
-            sys.path.insert(0, str(proj / ".harnkit" / "ltm" / "bin"))
+            sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
             try:
-                import ltm_web  # type: ignore
+                import harnkit_ui  # type: ignore
                 from http.server import ThreadingHTTPServer
 
-                server = ThreadingHTTPServer(("127.0.0.1", 0), ltm_web.make_handler(proj))
+                ui_ctx = harnkit_ui.load_context(proj, lang="en")
+                server = ThreadingHTTPServer(("127.0.0.1", 0), harnkit_ui.make_handler(ui_ctx, init_tab="ltm"))
                 port = server.server_address[1]
                 t = threading.Thread(target=server.serve_forever, daemon=True)
                 t.start()
                 try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5) as resp:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ltm/state", timeout=5) as resp:
                         state = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual(len(state["stores"]["checkpoints"]), 2)
                     self.assertEqual(len(state["harmonize_preview"]["conflicts"]), 1)
@@ -432,7 +433,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
     def test_07_secret_guard_policy_and_enterprise_profile(self) -> None:
         setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
         check_py = ROOT / "harnkit" / "scripts" / "check_install.py"
-        sg_py = ROOT / "scripts" / "secret_guard.py"
+        sg_py = ROOT / "harnkit" / "resources" / "secret_guard.py"
 
         with tempfile.TemporaryDirectory(prefix="aikit-sec-") as tmp:
             proj = Path(tmp) / "ent-repo"
@@ -452,7 +453,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertEqual(ok_chk.returncode, 0, ok_chk.stdout + ok_chk.stderr)
 
             # Inject fake GitHub token into docs/ -> secret_guard & check_install must fail
-            (proj / "docs" / "leak.md").write_text("token: ghp_1234567890abcdefghij1234567890abcd\n", encoding="utf-8")
+            (proj / "docs" / "leak.md").write_text("token: " + ("ghp_" + "1234567890abcdefghij1234567890abcd") + "\n", encoding="utf-8")
             bad_sg = subprocess.run(
                 [sys.executable, str(sg_py), str(proj / "docs"), "--json"],
                 capture_output=True, text=True, check=False,
@@ -473,10 +474,11 @@ class AIKitEnterpriseTests(unittest.TestCase):
             proj = tmp_path / "app"
             proj.mkdir()
 
+            reg_env = {**os.environ, "HARNKIT_PROJECTS_FILE": str(tmp_path / "projects.json"), "AI_KIT_LOG_DISABLE": "1"}
             # 1. ai-kit setup --profile enterprise --backup-location local
             subprocess.run(
                 [sys.executable, str(ai_kit_py), "--project", str(proj), "setup", "--yes", "--profile", "enterprise", "--backup-location", "local"],
-                capture_output=True, text=True, check=True,
+                env=reg_env, capture_output=True, text=True, check=True,
             )
             self.assertTrue((proj / ".claude" / "commands" / "ai-kit.md").is_file())
             ltm_cfg = json.loads((proj / ".harnkit" / "ltm" / "config.json").read_text(encoding="utf-8"))
@@ -521,7 +523,8 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
             # Verify no-args help, ci-check, digest, local-doc/shared-doc/backup --export-html
             noarg = subprocess.run([sys.executable, str(ai_kit_py)], capture_output=True, text=True, check=True)
-            self.assertIn("HARNKIT (formerly AI-KIT) Unified CLI", noarg.stdout)
+            self.assertIn("HARNKIT v", noarg.stdout)
+            self.assertIn("Unified CLI", noarg.stdout)
 
             ci_res = subprocess.run(
                 [sys.executable, str(ai_kit_py), "--project", str(proj), "ci-check", "--skills-root", str(ROOT)],
@@ -545,7 +548,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             # Verify backup_web exported HTML uses index-based handlers (no raw Windows backslash in JS strings)
             bk_html = tmp_path / "bk.html"
             subprocess.run(
-                [sys.executable, str(ROOT / "scripts" / "backup_web.py"), "--project", str(proj), "--backup-root", str(tmp_path / "no-global"), "--lang", "en", "--export-html", str(bk_html)],
+                [sys.executable, str(ROOT / "harnkit" / "resources" / "backup_web.py"), "--project", str(proj), "--backup-root", str(tmp_path / "no-global"), "--lang", "en", "--export-html", str(bk_html)],
                 capture_output=True, text=True, check=True,
             )
             bk_txt = bk_html.read_text(encoding="utf-8")
@@ -558,7 +561,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             en_proj.mkdir()
             subprocess.run(
                 [sys.executable, str(ai_kit_py), "--project", str(en_proj), "setup", "--yes", "--lang", "en"],
-                capture_output=True, text=True, check=True,
+                env=reg_env, capture_output=True, text=True, check=True,
             )
             en_agents = (en_proj / "AGENTS.md").read_text(encoding="utf-8")
             self.assertIn("SESSION START", en_agents)
@@ -584,7 +587,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             log_file = tmp_path / "obs.jsonl"
             env_log = {**os.environ, "AI_KIT_LOG_FILE": str(log_file)}
             subprocess.run(
-                [sys.executable, str(ai_kit_py), "secret-scan", "--token-dummy", "ghp_1234567890abcdefghij1234567890abcd"],
+                [sys.executable, str(ai_kit_py), "secret-scan", "--token-dummy", "ghp_" + "1234567890abcdefghij1234567890abcd"],
                 capture_output=True, text=True, env=env_log, check=False,
             )
             self.assertTrue(log_file.is_file())
@@ -602,19 +605,20 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn("AI-KIT Observability", obs_html.read_text(encoding="utf-8"))
 
             from http.server import ThreadingHTTPServer
-            if str(ROOT / "scripts") not in sys.path:
-                sys.path.insert(0, str(ROOT / "scripts"))
-            import observability_web  # noqa: WPS433
-            obs_srv = ThreadingHTTPServer(("127.0.0.1", 0), observability_web.make_handler(log_file, lang="en"))
+            if str(ROOT / "harnkit" / "resources") not in sys.path:
+                sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
+            import harnkit_ui  # noqa: WPS433
+            obs_ctx = harnkit_ui.load_context(proj, backup_root=tmp_path / "no-global", log_file=str(log_file), lang="en")
+            obs_srv = ThreadingHTTPServer(("127.0.0.1", 0), harnkit_ui.make_handler(obs_ctx, init_tab="observability"))
             obs_port = obs_srv.server_address[1]
             ot = threading.Thread(target=obs_srv.serve_forever, daemon=True)
             ot.start()
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{obs_port}/api/logs", timeout=5) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{obs_port}/api/observability/logs", timeout=5) as r:
                     logs_data = json.loads(r.read().decode("utf-8"))
                 self.assertGreaterEqual(logs_data["total"], 1)
                 del_req = urllib.request.Request(
-                    f"http://127.0.0.1:{obs_port}/api/delete",
+                    f"http://127.0.0.1:{obs_port}/api/observability/delete",
                     data=json.dumps({"indices": [0]}).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                     method="POST",
@@ -626,29 +630,25 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 obs_srv.shutdown()
                 obs_srv.server_close()
 
-            # 3. backup_web live HTTP server: list, inspect, traversal 403, purge
-            sys.path.insert(0, str(ROOT / "scripts"))
-            import backup_web  # noqa: WPS433
-            from http.server import ThreadingHTTPServer
-
-            bk_srv = ThreadingHTTPServer(("127.0.0.1", 0), backup_web.make_handler(tmp_path / "no-global", proj, None))
+            # 3. unified backup API: list, inspect, traversal 403, purge
+            bk_srv = ThreadingHTTPServer(("127.0.0.1", 0), harnkit_ui.make_handler(obs_ctx, init_tab="backup"))
             port = bk_srv.server_address[1]
             t = threading.Thread(target=bk_srv.serve_forever, daemon=True)
             t.start()
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/backups", timeout=5) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/backup/backups", timeout=5) as r:
                     listed = json.loads(r.read().decode("utf-8"))
                 self.assertGreaterEqual(listed["total_count"], 1)
 
                 # Path traversal must be rejected with 403
-                bad_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/backup-files?path=" + urllib.parse.quote(str(proj)))
+                bad_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/backup/backup-files?path=" + urllib.parse.quote(str(proj)))
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(bad_req, timeout=5)
                 self.assertEqual(ctx.exception.code, 403)
 
                 # Purge via API
                 purge_req = urllib.request.Request(
-                    f"http://127.0.0.1:{port}/api/purge",
+                    f"http://127.0.0.1:{port}/api/backup/purge",
                     data=json.dumps({"paths": [str(bk_path)]}).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                     method="POST",
@@ -673,7 +673,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             b1.commit_and_push(["README.md", "decisions.md", "lessons.md", "architecture.md", "runbook.md", "glossary.md", "security.md", "handoffs/README.md"], "init")
 
             # Secret written directly to shared docs must raise GitError and block push
-            (b1.docs_root / "leak.md").write_text("token: ghp_1234567890abcdefghij1234567890abcd\n", encoding="utf-8")
+            (b1.docs_root / "leak.md").write_text("token: " + ("ghp_" + "1234567890abcdefghij1234567890abcd") + "\n", encoding="utf-8")
             with self.assertRaises(tm_server.GitError):
                 b1.commit_and_push(["leak.md"], "should block secret")
 
@@ -691,7 +691,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             tmp_path = Path(tmp)
 
             # 1. Daily log files + size rotation + configurable 7-day purge
-            sys.path.insert(0, str(ROOT / "scripts"))
+            sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
             import ai_kit_log  # noqa: WPS433
             import observability_web  # noqa: WPS433
 
@@ -720,11 +720,13 @@ class AIKitEnterpriseTests(unittest.TestCase):
             html = observability_web.render_html(entries, lang="it", file_count=fcount, total_bytes=tbytes)
             self.assertIn('id="scriptFilter"', html)
             self.assertIn('id="projectFilter"', html)
-            obs_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), observability_web.make_handler(log_dir, lang="it"))
+            import harnkit_ui  # noqa: WPS433
+            obs_ctx2 = harnkit_ui.load_context(ROOT, log_dir=str(log_dir), lang="it")
+            obs_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), harnkit_ui.make_handler(obs_ctx2, init_tab="observability"))
             threading.Thread(target=obs_srv.serve_forever, daemon=True).start()
             try:
                 oport = obs_srv.server_address[1]
-                with urllib.request.urlopen(f"http://127.0.0.1:{oport}/api/logs?script=recent.py", timeout=5) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{oport}/api/observability/logs?script=recent.py", timeout=5) as r:
                     f_data = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(f_data["total"], 1)
                 self.assertEqual(f_data["logs"][0]["script"], "recent.py")
@@ -799,7 +801,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertTrue((ROOT / "install.ps1").is_file())
 
     def test_doc_merge_promote_and_author_filter(self) -> None:
-        sys.path.insert(0, str(ROOT / "scripts"))
+        sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
         import doc_merge  # noqa: WPS433
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -894,7 +896,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2024-11-05")
 
     def test_broken_links_live_conflicts_sync_and_telemetry(self) -> None:
-        sys.path.insert(0, str(ROOT / "scripts"))
+        sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
         sys.path.insert(0, str(ROOT / "harnkit" / "scripts"))
         sys.path.insert(0, str(ROOT / "team-memory-mcp"))
         import doc_merge  # noqa: WPS433
@@ -995,7 +997,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertIn('/api/telemetry', observability_web.HTML_TEMPLATE)
 
     def test_e2e_multi_user_shared_git_and_conflicts(self) -> None:
-        sys.path.insert(0, str(ROOT / "scripts"))
+        sys.path.insert(0, str(ROOT / "harnkit" / "resources"))
         sys.path.insert(0, str(ROOT / "team-memory-mcp"))
         import doc_merge  # noqa: WPS433
         import server as tm_server  # noqa: WPS433
@@ -1063,8 +1065,11 @@ class AIKitEnterpriseTests(unittest.TestCase):
             self.assertGreaterEqual(dm_res["counts"]["IDENTICAL"], 1)
 
             # Verify ltm.py live conflict detection across checkpoints
-            ltm_bin = ROOT / "ltm" / "bin" / "ltm.py"
-            shutil.copytree(ROOT / "ltm", proj_b / "ltm")
+            for sub in ("bin", "store", "runtime", "snapshots", "reports"):
+                (proj_b / "ltm" / sub).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "harnkit" / "resources" / "ltm.py", proj_b / "ltm" / "bin" / "ltm.py")
+            shutil.copy2(ROOT / "harnkit" / "resources" / "ltm_web.py", proj_b / "ltm" / "bin" / "ltm_web.py")
+            (proj_b / "ltm" / "config.json").write_text(json.dumps({"created_by": "ltm-power", "project_name": "proj_b"}) + "\n", encoding="utf-8")
             env = {**os.environ, "AI_KIT_LOG_DISABLE": "1"}
             c1 = subprocess.run(
                 [sys.executable, str(proj_b / "ltm" / "bin" / "ltm.py"), "checkpoint", "--summary", "Server must listen on port 8080"],
@@ -1313,6 +1318,179 @@ class AIKitEnterpriseTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+
+    def test_enterprise_consumer_hardening(self) -> None:
+        """Verify secret_guard --pii/patterns, Web UI CSRF/Host/Content-Type, hooks fail-closed/hooksPath, locking, and PR fallback."""
+        import importlib.util
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        def _load(name: str, path: Path):
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            assert spec and spec.loader
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        sg = _load("secret_guard_ent", ROOT / "harnkit" / "resources" / "secret_guard.py")
+        hm = _load("hooks_mgr_ent", ROOT / "harnkit" / "scripts" / "hooks_mgr.py")
+        ltm_mod = _load("ltm_ent", ROOT / "harnkit" / "resources" / "ltm.py")
+        log_mod = _load("ai_kit_log_ent", ROOT / "harnkit" / "resources" / "ai_kit_log.py")
+        ltm_web = _load("ltm_web_ent", ROOT / "harnkit" / "resources" / "ltm_web.py")
+        bk_web = _load("backup_web_ent", ROOT / "harnkit" / "resources" / "backup_web.py")
+        obs_web = _load("obs_web_ent", ROOT / "harnkit" / "resources" / "observability_web.py")
+        team_web = _load("team_web_ent", ROOT / "team-memory-mcp" / "team_web.py")
+
+        # 1. secret_guard enterprise patterns & --pii
+        gl_tok = "glpat-" + "a1b2c3d4e5f6g7h8i9j0"
+        jwt_tok = "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0" + ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        db_uri = "postgres://" + "appuser" + ":" + "SuperSecret99" + "@db.internal:5432/prod"
+        sample_sec = "\n".join([gl_tok, jwt_tok, db_uri])
+        found_kinds = {f["kind"] for f in sg.scan_text(sample_sec)}
+        self.assertTrue({"gitlab_pat", "jwt_token", "db_connection_uri"}.issubset(found_kinds), found_kinds)
+
+        pii_text = "dev@company.org ok@example.com IT60X0542811101000000123456 RSSMRA85T10A562S"
+        self.assertEqual(sg.scan_text(pii_text, include_pii=False), [])
+        pii_kinds = {f["kind"] for f in sg.scan_text(pii_text, include_pii=True)}
+        self.assertTrue({"pii_email", "pii_iban", "pii_it_cf"}.issubset(pii_kinds), pii_kinds)
+
+        with tempfile.TemporaryDirectory(prefix="harnkit-ent-") as td:
+            base = Path(td)
+            # .harnkit/backup and tmp must be skipped by secret_guard
+            for rel in (".harnkit/backup/note.md", "tmp/scratch.md"):
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(gl_tok + "\n", encoding="utf-8")
+            self.assertEqual(sg.scan_paths([base]), [])
+
+            # 2. Cross-OS file locking (ltm.py + ai_kit_log.py)
+            jsonl_p = base / "store" / "checkpoints.jsonl"
+            ltm_mod._append_jsonl(jsonl_p, {"id": "chk_1", "summary": "locked"})
+            ltm_mod._write_jsonl(jsonl_p, [{"id": "chk_2", "summary": "atomic"}])
+            self.assertTrue((jsonl_p.parent / (jsonl_p.name + ".lock")).is_file())
+            self.assertEqual(len(ltm_mod._read_jsonl(jsonl_p)), 1)
+
+            log_p = base / "logs" / "ai-kit-2026-12-19.jsonl"
+            with log_mod._log_lock(log_p):
+                log_p.write_text('{"ok":true}\n', encoding="utf-8")
+            self.assertTrue(log_p.with_name(f"{log_p.name}.lock").is_file())
+
+            # 3. hooks_mgr core.hooksPath + --fail-closed
+            repo = base / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+            custom_hooks = repo / ".githooks"
+            subprocess.run(["git", "config", "core.hooksPath", ".githooks"], cwd=str(repo), check=True, capture_output=True)
+            res_h = hm.install_hooks(repo, fail_closed=True)
+            self.assertTrue(res_h["ok"])
+            self.assertEqual(Path(res_h["hooks_dir"]).resolve(), custom_hooks.resolve())
+            pc_text = (custom_hooks / "pre-commit").read_text(encoding="utf-8")
+            self.assertIn('elif [ "1" = "1" ]; then', pc_text)
+            self.assertIn("fail-closed", pc_text)
+
+            # 4. Unified HARNKIT Console CSRF / Origin / Host / Content-Type guards
+            harnkit_ui = _load("harnkit_ui_ent", ROOT / "harnkit" / "resources" / "harnkit_ui.py")
+            ui_ctx = {
+                "project_root": base,
+                "lang": "en",
+                "ltm_mod": ltm_web,
+                "bk_mod": bk_web,
+                "obs_mod": obs_web,
+                "team_mod": team_web,
+                "backup_root": base / "bk",
+                "scan_dir": None,
+                "obs_target": log_p,
+                "retention_days": 7,
+                "team_cfg": {"git_url": "", "branch": "main", "cache_dir": str(base)},
+            }
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), harnkit_ui.make_handler(ui_ctx))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                for endpoint in ("/api/ltm/delete", "/api/backup/purge", "/api/observability/clear", "/api/team/pull"):
+                    url = f"http://127.0.0.1:{srv.server_address[1]}{endpoint}"
+                    req_origin = urllib.request.Request(
+                        url,
+                        data=b"{}",
+                        method="POST",
+                        headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(req_origin, timeout=5)
+                    self.assertEqual(ctx.exception.code, 403, f"{endpoint} foreign Origin")
+
+                    req_ct = urllib.request.Request(
+                        url,
+                        data=b"{}",
+                        method="POST",
+                        headers={"Content-Type": "text/plain"},
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                        urllib.request.urlopen(req_ct, timeout=5)
+                    self.assertEqual(ctx2.exception.code, 415, f"{endpoint} text/plain")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            # 5. Deep-audit regression checks
+            setup_mod = _load("setup_ent", ROOT / "harnkit" / "scripts" / "ai_kit_setup.py")
+            with self.assertRaises(ValueError):
+                setup_mod.normalize_tmp_dir("/etc/evil")
+            with self.assertRaises(ValueError):
+                setup_mod.normalize_tmp_dir("//server/share")
+
+            dm_mod = _load("doc_merge_ent", ROOT / "harnkit" / "resources" / "doc_merge.py")
+            leak_doc = base / "docs" / "leak.md"
+            leak_doc.parent.mkdir(parents=True, exist_ok=True)
+            leak_doc.write_text(f"token: {gl_tok}\n", encoding="utf-8")
+            dm_hits = dm_mod._scan_secrets(base, [leak_doc])
+            self.assertTrue(any(h.get("kind") == "gitlab_pat" for h in dm_hits), dm_hits)
+
+            # observability_web must ignore .lock/.tmp and block sibling file delete
+            log_lock = log_p.with_name(f"{log_p.name}.lock")
+            log_lock.write_text("lock\n", encoding="utf-8")
+            sibling = log_p.parent / "secret.env"
+            sibling.write_text("KEEP=1\n", encoding="utf-8")
+            listed_names = [p.name for p in obs_web._list_log_files(log_p.parent)]
+            self.assertNotIn(log_lock.name, listed_names)
+            obs_web.delete_log_keys(log_p.parent, ["secret.env:0"])
+            self.assertEqual(sibling.read_text(encoding="utf-8"), "KEEP=1\n")
+
+            # ltm_web must block flag injection via ids
+            ltm_srv = ThreadingHTTPServer(("127.0.0.1", 0), harnkit_ui.make_handler(ui_ctx))
+            threading.Thread(target=ltm_srv.serve_forever, daemon=True).start()
+            try:
+                req_inj = urllib.request.Request(
+                    f"http://127.0.0.1:{ltm_srv.server_address[1]}/api/ltm/delete",
+                    data=json.dumps({"store": "checkpoints", "ids": ["--older-than-days", "0"]}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx3:
+                    urllib.request.urlopen(req_inj, timeout=5)
+                self.assertEqual(ctx3.exception.code, 400)
+            finally:
+                ltm_srv.shutdown()
+                ltm_srv.server_close()
+
+            # server.py must reject subdir path traversal
+            srv_mod = _load("team_server_ent", ROOT / "team-memory-mcp" / "server.py")
+            with self.assertRaises(ValueError):
+                srv_mod.GitMemoryBackend(git_url="https://example.com/repo.git", subdir="../escape", cache_dir=str(base / "cache"))
+
+            # hooks_mgr pre-push must NOT pass path after boolean --policy
+            pp_text = (custom_hooks / "pre-push").read_text(encoding="utf-8")
+            self.assertNotIn("--policy .harnkit/policy.json", pp_text)
+            self.assertIn("--policy --scan-secrets", pp_text)
+
+            # ltm.py --confirm --dry-run must NOT mutate store
+            ltm_res = subprocess.run(
+                [sys.executable, str(ROOT / "harnkit" / "resources" / "ltm.py"), "delete", "--store", "checkpoints", "--ids", "chk_2", "--confirm", "--dry-run"],
+                cwd=str(base), capture_output=True, text=True, check=True,
+            )
+            self.assertIn('"dry_run":true', ltm_res.stdout)
 
 
 if __name__ == "__main__":

@@ -17,16 +17,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.11"
+          - os: windows-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.11"
+          - os: macos-latest
+            python-version: "3.13"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - name: Configure Git identity for selftests
         run: |
           git config --global user.name "ci-bot"
           git config --global user.email "ci-bot@example.com"
+      - name: Install dev static analysis & coverage tools (ruff, pyright, coverage)
+        run: python -m pip install --quiet ruff pyright coverage
+      - name: Run ruff static analysis + security rules (blocking)
+        run: python -m ruff check .
+      - name: Run pyright type check (blocking)
+        run: python -m pyright
+      - name: Run shellcheck on install.sh (Ubuntu)
+        if: runner.os == 'Linux' && matrix.python-version == '3.13'
+        run: shellcheck install.sh
       - name: Run full test & verification suite with automatic report
         run: python scripts/test_report.py
+      - name: Run coverage summary (Ubuntu Py 3.13)
+        if: runner.os == 'Linux' && matrix.python-version == '3.13'
+        run: |
+          python -m coverage erase
+          python -m coverage run -m unittest discover -s tests
+          python -m coverage combine
+          python -m coverage report --sort=cover

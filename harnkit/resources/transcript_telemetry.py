@@ -52,7 +52,14 @@ def _iter_jsonl(path: Path, cutoff_ts: float):
 
 def _detect_skill_hits(blob: str) -> list[str]:
     low = blob.lower()
-    return [sk for sk in KNOWN_SKILLS if sk in low]
+    hits: list[str] = []
+    if "team-memory-mcp" in low:
+        hits.append("team-memory-mcp")
+        low = low.replace("team-memory-mcp", " ")
+    for sk in KNOWN_SKILLS:
+        if sk != "team-memory-mcp" and sk in low:
+            hits.append(sk)
+    return hits
 
 
 def _scan_claude(home: Path, cutoff_ts: float) -> dict[str, Any]:
@@ -63,7 +70,10 @@ def _scan_claude(home: Path, cutoff_ts: float) -> dict[str, Any]:
     if not root.is_dir():
         return stats
     for jf in root.rglob("*.jsonl"):
-        if jf.stat().st_mtime < cutoff_ts:
+        try:
+            if jf.stat().st_mtime < cutoff_ts:
+                continue
+        except OSError:
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
@@ -99,11 +109,15 @@ def _scan_codex(home: Path, cutoff_ts: float) -> dict[str, Any]:
     if not root.is_dir():
         return stats
     for jf in root.rglob("rollout-*.jsonl"):
-        if jf.stat().st_mtime < cutoff_ts:
+        try:
+            if jf.stat().st_mtime < cutoff_ts:
+                continue
+        except OSError:
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
-            payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+            raw_p = rec.get("payload")
+            payload: dict[str, Any] = raw_p if isinstance(raw_p, dict) else {}
             if rec.get("type") == "response_item" and payload.get("type") in (
                 "function_call", "local_shell_call", "custom_tool_call", "mcp_tool_call"
             ):
@@ -112,7 +126,8 @@ def _scan_codex(home: Path, cutoff_ts: float) -> dict[str, Any]:
                 for sk in _detect_skill_hits(blob):
                     stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
             elif payload.get("type") == "token_count" and isinstance(payload.get("info"), dict):
-                tu = payload["info"].get("last_token_usage") or {}
+                info_obj = payload["info"]
+                tu = info_obj.get("last_token_usage") or {}
                 if isinstance(tu, dict):
                     stats["input_tokens"] += _safe_int(tu.get("input_tokens"))
                     stats["output_tokens"] += _safe_int(tu.get("output_tokens"))
@@ -128,14 +143,18 @@ def _scan_kiro(home: Path, cutoff_ts: float) -> dict[str, Any]:
     if not root.is_dir():
         return stats
     for jf in root.rglob("*.jsonl"):
-        if jf.stat().st_mtime < cutoff_ts:
+        try:
+            if jf.stat().st_mtime < cutoff_ts:
+                continue
+        except OSError:
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
-            payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
-            if payload.get("type") == "tool_call" or "kind" in rec:
+            raw_p = rec.get("payload")
+            payload_k: dict[str, Any] = raw_p if isinstance(raw_p, dict) else {}
+            if payload_k.get("type") == "tool_call" or "kind" in rec:
                 stats["tool_calls"] += 1
-                blob = json.dumps(payload or rec.get("kind"), ensure_ascii=False)
+                blob = json.dumps(payload_k or rec.get("kind"), ensure_ascii=False)
                 for sk in _detect_skill_hits(blob):
                     stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
     return stats
@@ -149,7 +168,10 @@ def _scan_copilot(home: Path, cutoff_ts: float) -> dict[str, Any]:
     if not root.is_dir():
         return stats
     for jf in root.rglob("events.jsonl"):
-        if jf.stat().st_mtime < cutoff_ts:
+        try:
+            if jf.stat().st_mtime < cutoff_ts:
+                continue
+        except OSError:
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
@@ -159,8 +181,10 @@ def _scan_copilot(home: Path, cutoff_ts: float) -> dict[str, Any]:
                 for sk in _detect_skill_hits(json.dumps(data, ensure_ascii=False)):
                     stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
             elif rec.get("type") == "session.usage_record":
-                data = rec.get("data") if isinstance(rec.get("data"), dict) else {}
-                usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                raw_d = rec.get("data")
+                data_c: dict[str, Any] = raw_d if isinstance(raw_d, dict) else {}
+                raw_u = data_c.get("usage")
+                usage: dict[str, Any] = raw_u if isinstance(raw_u, dict) else {}
                 if usage:
                     in_t = _safe_int(usage.get("inputTokens"))
                     cr_t = _safe_int(usage.get("cacheReadTokens"))
@@ -186,7 +210,10 @@ def _scan_antigravity(home: Path, cutoff_ts: float) -> dict[str, Any]:
             tf = logs_dir / "transcript_full.jsonl"
             if not tf.is_file():
                 tf = logs_dir / "transcript.jsonl"
-            if not tf.is_file() or tf.stat().st_mtime < cutoff_ts:
+            try:
+                if not tf.is_file() or tf.stat().st_mtime < cutoff_ts:
+                    continue
+            except OSError:
                 continue
             stats["sessions"] += 1
             for rec in _iter_jsonl(tf, cutoff_ts):
@@ -258,9 +285,10 @@ def _scan_axet(home: Path, cutoff_ts: float) -> dict[str, Any]:
                         stats["cache_creation_tokens"] += cw_t
                 elif say in ("tool", "command", "use_mcp_server") or ask in ("tool", "command", "use_mcp_server"):
                     stats["tool_calls"] += 1
-                    txt = rec.get("text") or ""
-                    for sk in _detect_skill_hits(txt):
-                        stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
+                    txt = rec.get("text")
+                    if isinstance(txt, str):
+                        for sk in _detect_skill_hits(txt):
+                            stats["skills"][sk] = stats["skills"].get(sk, 0) + 1
             hist_file = task_dir / "api_conversation_history.json"
             if hist_file.is_file():
                 try:
@@ -375,6 +403,10 @@ def main(argv: list[str] | None = None) -> int:
 
     home = Path(args.home) if args.home else None
     data = collect_telemetry(home_dir=home, days=args.days)
+    for _s in (sys.stdout, sys.stderr):
+        _reconf = getattr(_s, "reconfigure", None)
+        if callable(_reconf):
+            _reconf(encoding="utf-8", errors="replace")
     if args.json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0

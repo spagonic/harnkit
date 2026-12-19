@@ -23,11 +23,20 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("gitlab_pat", re.compile(r"\bglpat-[A-Za-z0-9\-_]{20,}\b")),
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z\-]{10,}\b")),
     ("stripe_live_key", re.compile(r"\bsk_live_[0-9A-Za-z]{16,}\b")),
+    ("sendgrid_key", re.compile(r"\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{20,}\b")),
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}\b")),
+    ("pypi_token", re.compile(r"\bpypi-[A-Za-z0-9_\-]{40,}\b")),
     ("openai_like_key", re.compile(r"\bsk-[A-Za-z0-9\-_]{24,}\b")),
+    ("jwt_token", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
+    (
+        "db_connection_uri",
+        re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss)://[^/\s:@]+:[^/\s@]+@[^\s]+"),
+    ),
     ("bearer_token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-_\.=]{20,}\b")),
     (
         "secret_assignment",
@@ -37,10 +46,21 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
 ]
 
+PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("pii_email", re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")),
+    ("pii_ssn_us", re.compile(r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b")),
+    ("pii_iban", re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")),
+    ("pii_it_cf", re.compile(r"\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b")),
+]
+
 PLACEHOLDER_HINTS = ("example", "placeholder", "changeme", "your_", "<token>", "<key>", "<password>", "xxxxxx", "dummy", "test_")
 
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".ai-kit-backup", "dist", "build"}
-TEXT_EXTS = {".md", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".ini", ".env", ".py", ".js", ".ts", ".sh", ".ps1"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".ai-kit-backup", "dist", "build", "tmp"}
+TEXT_EXTS = {
+    ".md", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf",
+    ".properties", ".env", ".xml", ".sql", ".tf", ".tfvars", ".hcl", ".py", ".js", ".ts",
+    ".java", ".cs", ".go", ".rb", ".php", ".sh", ".ps1",
+}
 
 
 def _is_placeholder(val: str) -> bool:
@@ -54,20 +74,33 @@ def _is_placeholder(val: str) -> bool:
 
 
 def _mask(raw: str) -> str:
-    if len(raw) <= 8:
+    if len(raw) < 20:
         return "***REDACTED***"
-    return f"{raw[:4]}...{raw[-4:]}"
+    return f"{raw[:2]}...{raw[-2:]}"
 
 
-def scan_text(text: str, source: str = "<text>") -> list[dict[str, Any]]:
+def _is_skipped_path(rel_item: Path) -> bool:
+    parts = rel_item.parts
+    if any(part in SKIP_DIRS for part in parts):
+        return True
+    for i in range(len(parts) - 1):
+        if parts[i] == ".harnkit" and parts[i + 1] == "backup":
+            return True
+    return False
+
+
+def scan_text(text: str, source: str = "<text>", include_pii: bool = False) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     if not text:
         return findings
+    active_patterns = PATTERNS + (PII_PATTERNS if include_pii else [])
     for lineno, line in enumerate(text.splitlines(), start=1):
-        for kind, pat in PATTERNS:
+        for kind, pat in active_patterns:
             for m in pat.finditer(line):
                 matched = m.group(1) if (kind == "secret_assignment" and m.lastindex) else m.group(0)
                 if _is_placeholder(matched):
+                    continue
+                if kind == "pii_email" and matched.lower().endswith(("@example.com", "@example.org", "@example.net")):
                     continue
                 findings.append(
                     {
@@ -91,47 +124,57 @@ def redact_text(text: str) -> tuple[str, list[dict[str, Any]]]:
             if _is_placeholder(val):
                 return m.group(0)
             if _kind == "secret_assignment" and m.lastindex:
-                return m.group(0).replace(val, "[REDACTED]")
+                s, e = m.start(1) - m.start(0), m.end(1) - m.start(0)
+                whole = m.group(0)
+                return whole[:s] + "[REDACTED]" + whole[e:]
             return f"[REDACTED:{_kind}]"
 
         redacted = pat.sub(_repl, redacted)
     return redacted, findings
 
 
-def scan_paths(paths: list[Path]) -> list[dict[str, Any]]:
+def scan_paths(paths: list[Path], include_pii: bool = False) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     for p in paths:
         if p.is_file():
             if p.suffix.lower() in TEXT_EXTS or p.name.startswith(".env"):
                 try:
-                    findings.extend(scan_text(p.read_text(encoding="utf-8", errors="replace"), str(p)))
+                    findings.extend(
+                        scan_text(p.read_text(encoding="utf-8", errors="replace"), str(p), include_pii=include_pii)
+                    )
                 except OSError:
                     pass
         elif p.is_dir():
             for item in sorted(p.rglob("*")):
-                if not item.is_file():
+                if item.is_symlink() or not item.is_file():
                     continue
-                if any(part in SKIP_DIRS for part in item.parts):
+                if _is_skipped_path(item.relative_to(p)):
                     continue
                 if item.suffix.lower() in TEXT_EXTS or item.name.startswith(".env"):
                     try:
-                        findings.extend(scan_text(item.read_text(encoding="utf-8", errors="replace"), str(item)))
+                        findings.extend(
+                            scan_text(item.read_text(encoding="utf-8", errors="replace"), str(item), include_pii=include_pii)
+                        )
                     except OSError:
                         pass
     return findings
 
 
-def staged_files() -> list[Path]:
-    proc = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+def staged_files() -> list[Path] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
     if proc.returncode != 0:
-        return []
+        return None
     return [Path(line.strip()) for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -139,11 +182,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="AI-KIT stdlib-only Secret & PII scanner.")
     parser.add_argument("paths", nargs="*", type=Path, help="Files or directories to scan (default: .)")
     parser.add_argument("--staged", action="store_true", help="Scan only git staged files (for pre-commit)")
+    parser.add_argument("--pii", action="store_true", help="Also scan for PII (email, SSN, IBAN, Italian CF)")
     parser.add_argument("--json", action="store_true", help="Output JSON report")
     args = parser.parse_args()
 
-    targets = staged_files() if args.staged else (args.paths or [Path(".")])
-    findings = scan_paths(targets)
+    if args.staged:
+        targets = staged_files()
+        if targets is None:
+            msg = "git diff --cached failed; refusing to skip staged secret scan (fail-closed)."
+            if args.json:
+                print(json.dumps({"clean": False, "count": 0, "error": msg, "findings": []}, indent=2))
+            else:
+                print(f"[FAIL] secret_guard: {msg}")
+            return 2
+    else:
+        targets = args.paths or [Path(".")]
+    findings = scan_paths(targets, include_pii=args.pii)
     if args.json:
         print(json.dumps({"clean": len(findings) == 0, "count": len(findings), "findings": findings}, indent=2))
     else:

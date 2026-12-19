@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""ai_kit.py — Unified AI-KIT CLI & chat-command dispatcher (/ai-kit <command>).
+"""ai_kit.py — Unified HARNKIT CLI & chat-command dispatcher (/harnkit <command>).
 
-Cross-platform entry point for all AI-KIT tools:
-  help        Show available commands and usage
-  local-doc   Launch LTM local memory & docs Web UI (ltm_web.py)
-  shared-doc  Launch Git-backed shared team docs Web UI (team_web.py)
-  version     Check global & workspace versions and apply updates (self_update.py)
-  backup      Create backup (if --reason given) and launch Backup Web UI (backup_web.py)
-  setup       Run AI-KIT setup/migration wizard (ai_kit_setup.py)
-  doctor      Verify global skills, project rules, LTM, and MCP health (check_install.py)
-  ltm         Pass-through to project LTM CLI (ltm/bin/ltm.py)
-  mcp-probe   Probe configured MCP servers in .mcp.json (mcp_probe.py)
+Cross-platform entry point for all HARNKIT tools:
+  help           Show available commands and usage
+  ui             Launch unified HARNKIT Console Web UI (harnkit_ui.py)
+  local-doc      Launch LTM panel in HARNKIT Console (alias for `ui --tab ltm`)
+  shared-doc     Launch Team Docs panel in HARNKIT Console (alias for `ui --tab team`)
+  version        Check global & workspace versions (self_update.py)
+  backup         Create backup (if --reason given) and launch Backup panel in HARNKIT Console
+  observability  Launch Observability panel in HARNKIT Console
+  setup          Run HARNKIT setup/migration wizard (ai_kit_setup.py)
+  doctor         Verify global skills, project rules, LTM, and MCP health (check_install.py)
+  ltm            Pass-through to project LTM CLI (.harnkit/ltm/bin/ltm.py)
+  mcp-probe      Probe configured MCP servers in .mcp.json (mcp_probe.py)
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import json
 import locale
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -29,19 +32,33 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 SKILL_ROOT = SCRIPTS_DIR.parent
 RESOURCES_DIR = SKILL_ROOT / "resources"
 
+def _harnkit_version() -> str:
+    setup_py = SCRIPTS_DIR / "ai_kit_setup.py"
+    if setup_py.is_file():
+        try:
+            text = setup_py.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r'^AI_KIT_VERSION\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+            if m:
+                return m.group(1).strip()
+        except OSError:
+            pass
+    return "unknown"
+
+
 COMMANDS_EN: list[tuple[str, str]] = [
     ("help", "List available commands and options"),
     ("prereqs", "Pre-check OS prerequisites and install guide (prereq_check.py)"),
-    ("local-doc", "Launch LTM local memory & docs Web UI (ltm_web.py)"),
-    ("shared-doc", "Launch Git-backed shared team docs Web UI (team_web.py)"),
+    ("ui", "Launch unified HARNKIT Console Web UI (--tab overview|ltm|backup|observability|team)"),
+    ("local-doc", "Launch LTM local memory panel in HARNKIT Console (alias for `ui --tab ltm`)"),
+    ("shared-doc", "Launch Team Docs panel in HARNKIT Console (alias for `ui --tab team`)"),
     ("version", "Show global, workspace, and remote versions (read-only)"),
     ("projects", "List all registered HARNKIT projects & versions, auto-pruning deleted ones"),
     ("update", "Apply updates to global skills and workspace(s) (--all, --scan-dir, --projects, --wizard-mode)"),
-    ("backup", "Create backup (if --reason) and launch Backup Search & Purge UI (backup_web.py)"),
-    ("observability", "Launch Observability Web UI to search/filter/purge JSONL logs (observability_web.py)"),
+    ("backup", "Create backup (if --reason) and launch Backup panel in HARNKIT Console"),
+    ("observability", "Launch Observability panel in HARNKIT Console to search/filter/purge JSONL logs"),
     ("setup", "Run project setup/migration wizard (ai_kit_setup.py)"),
     ("doctor", "Full health check for global skills, project, LTM & MCP (check_install.py)"),
-    ("ci-check", "CI/PR gate: strict check + org policy (ai-kit.policy.json) + secret scan"),
+    ("ci-check", "CI/PR gate: strict check + org policy (.harnkit/policy.json) + secret scan"),
     ("secret-scan", "Scan files or staged Git diff for secrets/PII (secret_guard.py)"),
     ("hooks", "Install/uninstall/check pre-commit & pre-push Git hooks (hooks_mgr.py)"),
     ("digest", "Team shared activity digest on team-memory (team_web.py --digest)"),
@@ -51,22 +68,23 @@ COMMANDS_EN: list[tuple[str, str]] = [
     ("telemetry", "Real harness transcript telemetry: tokens, tool calls, skill usage"),
     ("ltm", "Pass-through to LTM CLI (health, search, sessions, harmonize, ...)"),
     ("mcp-probe", "Probe configured MCP servers in .mcp.json (mcp_probe.py)"),
-    ("install-cli", "Install global `ai-kit` terminal command (Windows/macOS/Linux)"),
+    ("install-cli", "Install global `harnkit` terminal command (Windows/macOS/Linux)"),
 ]
 
 COMMANDS_IT: list[tuple[str, str]] = [
     ("help", "Elenca comandi disponibili e parametri"),
     ("prereqs", "Pre-check prerequisiti di sistema e guida installazione (prereq_check.py)"),
-    ("local-doc", "Avvia Web UI memoria/documentazione locale LTM (ltm_web.py)"),
-    ("shared-doc", "Avvia Web UI documentazione condivisa su Git (team_web.py)"),
+    ("ui", "Avvia Web UI unificata HARNKIT Console (--tab overview|ltm|backup|observability|team)"),
+    ("local-doc", "Avvia pannello LTM nella HARNKIT Console (alias di `ui --tab ltm`)"),
+    ("shared-doc", "Avvia pannello Team Docs nella HARNKIT Console (alias di `ui --tab team`)"),
     ("version", "Mostra versione globale, workspace e remota (sola lettura)"),
     ("projects", "Elenca tutti i progetti HARNKIT registrati con versioni e auto-pulizia eliminati"),
     ("update", "Applica aggiornamenti a skill globali e workspace (--all, --scan-dir, --projects, --wizard-mode)"),
-    ("backup", "Esegue backup (se --reason) e lancia Web UI backup ricerca/purge (backup_web.py)"),
-    ("observability", "Avvia Web UI Observability per ricerca/filtro/purge log JSONL (observability_web.py)"),
+    ("backup", "Esegue backup (se --reason) e apre pannello Backup nella HARNKIT Console"),
+    ("observability", "Apre pannello Observability nella HARNKIT Console per log JSONL"),
     ("setup", "Avvia wizard setup/migrazione progetto (ai_kit_setup.py)"),
     ("doctor", "Diagnostica completa skill globali, progetto, LTM e MCP (check_install.py)"),
-    ("ci-check", "Gate CI/PR: verifica strict + org policy (ai-kit.policy.json) + secret scan"),
+    ("ci-check", "Gate CI/PR: verifica strict + org policy (.harnkit/policy.json) + secret scan"),
     ("secret-scan", "Scansione segreti/PII su file o staged Git (secret_guard.py)"),
     ("hooks", "Installa/rimuovi/verifica Git hooks pre-commit e pre-push (hooks_mgr.py)"),
     ("digest", "Riepilogo attività team condivisa su team-memory (team_web.py --digest)"),
@@ -76,7 +94,7 @@ COMMANDS_IT: list[tuple[str, str]] = [
     ("telemetry", "Telemetria reale da transcript harness: token API, tool call, uso skill"),
     ("ltm", "Passthrough CLI LTM (health, search, sessions, harmonize, ...)"),
     ("mcp-probe", "Testa server MCP configurati in .mcp.json (mcp_probe.py)"),
-    ("install-cli", "Installa comando globale `ai-kit` per terminale (Windows/macOS/Linux)"),
+    ("install-cli", "Installa comando globale `harnkit` per terminale (Windows/macOS/Linux)"),
 ]
 
 COMMANDS = COMMANDS_EN  # Backward-compatible alias
@@ -193,7 +211,7 @@ def _sync_skills_from_clone() -> list[str]:
                         old_item.unlink()
                     elif old_item.is_dir() and not any(old_item.iterdir()):
                         old_item.rmdir()
-                except OSError:
+                except (OSError, subprocess.TimeoutExpired):
                     pass
         synced.append(str(dst))
     return synced
@@ -220,45 +238,52 @@ def install_cli(argv: list[str]) -> int:
 
     created: list[str] = []
 
+    sh_q = shlex.quote(target_py.as_posix())
+    ps_q = str(target_py).replace("'", "''")
     for cmd_name, extra_env in (("harnkit", ""), ("ai-kit", "HARNKIT_LEGACY_ALIAS=1 ")):
         sh_path = bin_dir / cmd_name
         sh_path.write_text(
             "#!/usr/bin/env sh\n"
-            f'if command -v python3 >/dev/null 2>&1; then exec env {extra_env}python3 "{target_py.as_posix()}" "$@"; fi\n'
-            f'exec env {extra_env}python "{target_py.as_posix()}" "$@"\n',
+            f'if command -v python3 >/dev/null 2>&1; then exec env {extra_env}python3 {sh_q} "$@"; fi\n'
+            f'exec env {extra_env}python {sh_q} "$@"\n',
             encoding="utf-8",
+            newline="\n",
         )
         if not is_win:
-            os.chmod(sh_path, 0o755)
+            os.chmod(sh_path, 0o755)  # noqa: S103 — executable CLI shim
         created.append(str(sh_path))
 
     if is_win:
-        for cmd_name, extra_set in (("harnkit", ""), ("ai-kit", "set HARNKIT_LEGACY_ALIAS=1\r\n")):
+        for cmd_name, extra_set in (("harnkit", ""), ("ai-kit", "setlocal\r\nset HARNKIT_LEGACY_ALIAS=1\r\n")):
             cmd_content = f'@echo off\r\n{extra_set}python "{target_py}" %*\r\n'
             cmd_path = bin_dir / f"{cmd_name}.cmd"
-            cmd_path.write_text(cmd_content, encoding="utf-8")
+            cmd_path.write_text(cmd_content, encoding="utf-8", newline="")
             created.append(str(cmd_path))
-            if args.bin_dir is None:
-                win_apps = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps"
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            if args.bin_dir is None and local_app:
+                win_apps = Path(local_app) / "Microsoft" / "WindowsApps"
                 if win_apps.is_dir():
-                    wa_cmd = win_apps / f"{cmd_name}.cmd"
-                    wa_cmd.write_text(cmd_content, encoding="utf-8")
-                    created.append(str(wa_cmd))
+                    try:
+                        wa_cmd = win_apps / f"{cmd_name}.cmd"
+                        wa_cmd.write_text(cmd_content, encoding="utf-8", newline="")
+                        created.append(str(wa_cmd))
+                    except OSError:
+                        pass
 
     profiles_updated: list[str] = []
     if not args.no_profile:
         if is_win:
             ps_block = (
-                f'function harnkit {{ python "{target_py}" @args }}\n'
-                f'function ai-kit {{ $env:HARNKIT_LEGACY_ALIAS="1"; try {{ python "{target_py}" @args }} finally {{ Remove-Item Env:HARNKIT_LEGACY_ALIAS -ErrorAction SilentlyContinue }} }}'
+                f"function harnkit {{ python '{ps_q}' @args }}\n"
+                f"function ai-kit {{ $env:HARNKIT_LEGACY_ALIAS=\"1\"; try {{ python '{ps_q}' @args }} finally {{ Remove-Item Env:HARNKIT_LEGACY_ALIAS -ErrorAction SilentlyContinue }} }}"
             )
             ps_candidates: list[Path] = []
             for shell_exe in ("pwsh", "powershell"):
                 try:
-                    pr = subprocess.run([shell_exe, "-NoProfile", "-Command", "$PROFILE"], capture_output=True, text=True, timeout=5, check=False)
+                    pr = subprocess.run([shell_exe, "-NoProfile", "-Command", "$PROFILE"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
                     if pr.returncode == 0 and pr.stdout.strip():
-                        ps_candidates.append(Path(pr.stdout.strip()))
-                except OSError:
+                        ps_candidates.append(Path(pr.stdout.strip().splitlines()[-1].strip()))
+                except (OSError, subprocess.TimeoutExpired):
                     pass
             if not ps_candidates:
                 ps_candidates.append(Path.home() / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1")
@@ -270,12 +295,12 @@ def install_cli(argv: list[str]) -> int:
                     if _upsert_profile_block(prof, ps_block):
                         profiles_updated.append(str(prof))
         else:
-            path_line = f'export PATH="{bin_dir}:$PATH"'
+            path_line = f"export PATH={shlex.quote(str(bin_dir))}:$PATH"
             for rc in (Path.home() / ".zshrc", Path.home() / ".bashrc", Path.home() / ".profile"):
                 if rc.is_file():
                     if _upsert_profile_block(rc, path_line):
                         profiles_updated.append(str(rc))
-            if not profiles_updated and str(bin_dir) not in os.environ.get("PATH", ""):
+            if not profiles_updated and str(bin_dir) not in os.environ.get("PATH", "").split(os.pathsep):
                 rc = Path.home() / (".zshrc" if "zsh" in os.environ.get("SHELL", "") else ".bashrc")
                 if _upsert_profile_block(rc, path_line):
                     profiles_updated.append(str(rc))
@@ -384,15 +409,18 @@ def _run(cmd: list[str], cwd: Path | None = None, lang: str = "en") -> int:
 
 
 def print_help(as_json: bool = False, lang: str = "en") -> int:
+    ver = _harnkit_version()
     items = COMMANDS_IT if lang == "it" else COMMANDS_EN
     if as_json:
-        print(json.dumps({"lang": lang, "commands": [{"name": k, "description": v} for k, v in items]}, indent=2, ensure_ascii=False))
+        print(json.dumps({"version": ver, "lang": lang, "commands": [{"name": k, "description": v} for k, v in items]}, indent=2, ensure_ascii=False))
         return 0
-    print("HARNKIT (formerly AI-KIT) Unified CLI (/harnkit <command> [args])\n")
+    print(f"HARNKIT v{ver} Unified CLI (/harnkit <command> [args])\n")
     for name, desc in items:
-        print(f"  {name:<12} {desc}")
-    print("\nOpzioni globali: --project <path>  --lang <auto|en|it>" if lang == "it" else "\nGlobal options: --project <path>  --lang <auto|en|it>")
+        print(f"  {name:<14} {desc}")
+    print("\nOpzioni globali: --project <path>  --lang <auto|en|it>  --version" if lang == "it" else "\nGlobal options: --project <path>  --lang <auto|en|it>  --version")
     print("Esempi:" if lang == "it" else "Examples:")
+    print("  harnkit ui")
+    print("  harnkit ui --tab backup")
     print("  harnkit local-doc")
     print("  harnkit shared-doc --pull")
     print("  harnkit version")
@@ -406,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", nargs="?", default="help")
     parser.add_argument("--project", default="", help="Target project path (default: cwd)")
     parser.add_argument("--lang", choices=["auto", "en", "it"], default="auto", help="Output language")
+    parser.add_argument("-v", "-V", "--version", action="store_true", help="Print HARNKIT version and exit")
     known, rest = parser.parse_known_args(argv)
 
     cmd = known.command.lower().strip()
@@ -420,34 +449,58 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    if known.version or cmd in ("-v", "-V", "--version"):
+        ver = _harnkit_version()
+        if "--json" in rest:
+            print(json.dumps({"version": ver}))
+        else:
+            print(f"HARNKIT v{ver}")
+        return 0
+
     if cmd in ("help", "-h", "--help"):
         return print_help(as_json=("--json" in rest), lang=lang)
+
+    if cmd not in ("version", "projects") and "--json" not in rest:
+        print(f"[HARNKIT v{_harnkit_version()}]", file=sys.stderr)
 
     if cmd in ("prereqs", "prereq"):
         prereq_py = SCRIPTS_DIR / "prereq_check.py"
         return _run([sys.executable, str(prereq_py), "--lang", lang, *rest], cwd=proj, lang=lang)
 
+    if cmd == "ui":
+        ui_py = next((p for p in (proj / ".harnkit" / "scripts" / "harnkit_ui.py", RESOURCES_DIR / "harnkit_ui.py") if p.is_file()), RESOURCES_DIR / "harnkit_ui.py")
+        ui_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
+        if "--project" not in ui_args:
+            ui_args = ["--project", str(proj), *ui_args]
+        return _run([sys.executable, str(ui_py), *ui_args], cwd=proj, lang=lang)
+
     if cmd == "local-doc":
         if not _require_project(cmd, proj, lang):
             return 2
-        ltm_web = proj / ".harnkit" / "ltm" / "bin" / "ltm_web.py"
-        if not ltm_web.is_file():
-            ltm_web = proj / "ltm" / "bin" / "ltm_web.py"
-        if not ltm_web.is_file():
-            print(f"[ERR] {proj / '.harnkit' / 'ltm' / 'bin' / 'ltm_web.py'} non trovato. Esegui prima `/harnkit setup`.", file=sys.stderr)
-            return 1
-        lw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
-        return _run([sys.executable, str(ltm_web), *lw_args], cwd=proj, lang=lang)
+        if "--export-html" in rest:
+            ltm_web = next((p for p in (proj / ".harnkit" / "ltm" / "bin" / "ltm_web.py", proj / "ltm" / "bin" / "ltm_web.py", RESOURCES_DIR / "ltm_web.py") if p.is_file()), None)
+            if not ltm_web:
+                print(f"[ERR] {proj / '.harnkit' / 'ltm' / 'bin' / 'ltm_web.py'} non trovato. Esegui prima `/harnkit setup`.", file=sys.stderr)
+                return 1
+            lw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
+            return _run([sys.executable, str(ltm_web), *lw_args], cwd=proj, lang=lang)
+        ui_py = next((p for p in (proj / ".harnkit" / "scripts" / "harnkit_ui.py", RESOURCES_DIR / "harnkit_ui.py") if p.is_file()), RESOURCES_DIR / "harnkit_ui.py")
+        ui_args = ["--project", str(proj), "--tab", "ltm", *(list(rest) if "--lang" in rest else ["--lang", lang, *rest])]
+        return _run([sys.executable, str(ui_py), *ui_args], cwd=proj, lang=lang)
 
     if cmd == "shared-doc":
         if not _require_project(cmd, proj, lang):
             return 2
-        team_web = SKILL_ROOT.parent / "team-memory-mcp" / "team_web.py"
-        if not team_web.is_file():
-            print(f"[ERR] {team_web} non trovato.", file=sys.stderr)
-            return 1
-        tw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
-        return _run([sys.executable, str(team_web), "--project", str(proj), *tw_args], cwd=proj, lang=lang)
+        if "--export-html" in rest or "--digest" in rest or "--pull" in rest:
+            team_web = SKILL_ROOT.parent / "team-memory-mcp" / "team_web.py"
+            if not team_web.is_file():
+                print(f"[ERR] {team_web} non trovato.", file=sys.stderr)
+                return 1
+            tw_args = list(rest) if "--lang" in rest else ["--lang", lang, *rest]
+            return _run([sys.executable, str(team_web), "--project", str(proj), *tw_args], cwd=proj, lang=lang)
+        ui_py = next((p for p in (proj / ".harnkit" / "scripts" / "harnkit_ui.py", RESOURCES_DIR / "harnkit_ui.py") if p.is_file()), RESOURCES_DIR / "harnkit_ui.py")
+        ui_args = ["--project", str(proj), "--tab", "team", *(list(rest) if "--lang" in rest else ["--lang", lang, *rest])]
+        return _run([sys.executable, str(ui_py), *ui_args], cwd=proj, lang=lang)
 
     if cmd == "version":
         self_update = SCRIPTS_DIR / "self_update.py"
@@ -470,13 +523,14 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "update":
         self_update = SCRIPTS_DIR / "self_update.py"
         args = [a for a in rest if a != "--apply"]
-        has_scope = any(a in args for a in ("--project", "--scan-dir", "--projects", "--all"))
+        has_scope = any(a == f or a.startswith(f + "=") for a in args for f in ("--project", "--scan-dir", "--projects", "--all"))
+        val_flags = {"--repo", "--branch", "--skills-root", "--token", "--base-url", "--project", "--ttl-hours", "--wizard-mode", "--projects", "--scan-dir", "--policy-url"}
         has_pos = any(
-            not a.startswith("-") and (i == 0 or not args[i - 1].startswith("-"))
+            not a.startswith("-") and (i == 0 or args[i - 1] not in val_flags)
             for i, a in enumerate(args)
         )
         cmd_args = ["--apply", *([] if (has_scope or has_pos) else ["--project", str(proj)]), *args]
-        if "--wizard-mode" not in cmd_args and sys.stdin.isatty():
+        if not any(a == "--wizard-mode" or a.startswith("--wizard-mode=") for a in cmd_args) and sys.stdin.isatty():
             cmd_args.extend(["--wizard-mode", "auto"])
         return _run([sys.executable, str(self_update), *cmd_args], cwd=proj, lang=lang)
 
@@ -494,6 +548,12 @@ def main(argv: list[str] | None = None) -> int:
                 web_args = web_args[:idx] + web_args[idx + 2:]
             else:
                 web_args = web_args[:idx]
+        else:
+            for i, wa in enumerate(list(web_args)):
+                if wa.startswith("--reason="):
+                    reason = wa.split("=", 1)[1]
+                    web_args = web_args[:i] + web_args[i + 1:]
+                    break
 
         if reason or no_web:
             if not _require_project(cmd, proj, lang):
@@ -509,18 +569,36 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "setup":
         setup_py = SCRIPTS_DIR / "ai_kit_setup.py"
-        has_dir_arg = any(Path(a).expanduser().is_dir() for a in rest if not a.startswith("-"))
+        setup_val_flags = {
+            "--profile", "--backup-location", "--tmp-dir", "--language", "--lang", "--caveman-level",
+            "--team-git-url", "--team-branch", "--team-subdir", "--team-gh-user", "--team-git-email",
+            "--policy-url", "--author", "--harnesses", "--mcp-server-path", "--log-retention-days",
+        }
+        pos_args: list[Path] = []
+        skip_next = False
+        for a in rest:
+            if skip_next:
+                skip_next = False
+                continue
+            if a in setup_val_flags:
+                skip_next = True
+                continue
+            if not a.startswith("-"):
+                pos_args.append(Path(a))
+        has_dir_arg = bool(pos_args)
         lang_args = ["--lang", known.lang] if known.lang != "auto" else []
         target_args = rest if (has_dir_arg and not known.project) else [str(proj), *rest]
         rc = _run([sys.executable, str(setup_py), *target_args, *lang_args], cwd=proj, lang=lang)
-        try:
-            import self_update as _su  # noqa: WPS433
-            _su.register_project(proj)
-            for a in rest:
-                if not a.startswith("-") and Path(a).expanduser().is_dir():
-                    _su.register_project(Path(a))
-        except Exception:
-            pass
+        if rc == 0 and "--dry-run" not in rest:
+            try:
+                import self_update as _su  # noqa: WPS433
+                if not has_dir_arg or known.project.strip():
+                    _su.register_project(proj)
+                for d in pos_args:
+                    if d.expanduser().is_dir():
+                        _su.register_project(d)
+            except Exception:
+                pass
         return rc
 
     if cmd in ("doctor", "check"):
@@ -560,6 +638,9 @@ def main(argv: list[str] | None = None) -> int:
         if not _require_project(cmd, proj, lang):
             return 2
         team_web = SKILL_ROOT.parent / "team-memory-mcp" / "team_web.py"
+        if not team_web.is_file():
+            print(f"[ERR] team_web.py not found: {team_web}", file=sys.stderr)
+            return 1
         return _run([sys.executable, str(team_web), "--project", str(proj), "--digest", *rest], cwd=proj, lang=lang)
 
     if cmd == "doc-merge":
@@ -604,7 +685,11 @@ def main(argv: list[str] | None = None) -> int:
         ltm_args = [a for a in rest if a != "--json"]
         if want_json:
             return _run([sys.executable, str(ltm_py), *ltm_args], cwd=proj, lang=lang)
-        proc = subprocess.run([sys.executable, str(ltm_py), *ltm_args], cwd=str(proj), capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        try:
+            proc = subprocess.run([sys.executable, str(ltm_py), *ltm_args], cwd=str(proj), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"[ERR] ltm.py failed: {exc}", file=sys.stderr)
+            return 124 if isinstance(exc, subprocess.TimeoutExpired) else 1
         if proc.stderr.strip():
             print(proc.stderr.strip(), file=sys.stderr)
         if proc.stdout.strip():
@@ -626,9 +711,9 @@ def main(argv: list[str] | None = None) -> int:
                     break
             if cfg_file is None:
                 msg = (
-                    f"[INFO] Nessun .mcp.json trovato in {proj}. `team-memory-mcp` è opzionale: esegui `ai-kit setup -i` per abilitarlo con un repo Git."
+                    f"[INFO] Nessun .mcp.json trovato in {proj}. `team-memory-mcp` è opzionale: esegui `harnkit setup -i` per abilitarlo con un repo Git."
                     if lang == "it"
-                    else f"[INFO] No .mcp.json found in {proj}. `team-memory-mcp` is optional: run `ai-kit setup -i` to enable it with a Git repo."
+                    else f"[INFO] No .mcp.json found in {proj}. `team-memory-mcp` is optional: run `harnkit setup -i` to enable it with a Git repo."
                 )
                 print(msg)
                 return 1
@@ -660,7 +745,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run([sys.executable, str(obs_web), *ow_args], cwd=proj, lang=lang)
 
     print(f"[ERR] Comando sconosciuto: {cmd}\n", file=sys.stderr)
-    print_help()
+    print_help(lang=lang)
     return 2
 
 

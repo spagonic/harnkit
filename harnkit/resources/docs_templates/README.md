@@ -1,6 +1,6 @@
 # Project Documentation Index
 
-Project documentation structured according to the **AI-KIT** standard.
+Project documentation structured according to the **HARNKIT** standard.
 All AI coding agents and team members must follow the schemas defined in these files.
 
 ## Documentation Map
@@ -13,7 +13,7 @@ All AI coding agents and team members must follow the schemas defined in these f
 | [runbook.md](runbook.md) | Build, local setup, deploy, troubleshooting | When commands, env, or procedures change |
 | [glossary.md](glossary.md) | Domain glossary and key terms | When introducing new domain concepts |
 | [security.md](security.md) | Security, secrets, permissions, compliance | When auth, roles, or policies change |
-| [ltm-operations.md](ltm-operations.md) | `ltm.py` CLI commands and JSONL ledger format | Managed by AI-KIT |
+| [ltm-operations.md](../.harnkit/docs/ltm-operations.md) | `ltm.py` CLI commands and JSONL ledger format | Managed by HARNKIT |
 | [handoffs/](handoffs/README.md) | Per-author/per-task handoffs (`YYYY-MM-DD-<author>-<topic>.md`) | At task/session end (zero merge conflicts) |
 
 ## Golden Rule

@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,8 @@ def check_sync_status(
             status = "ALIGNED"
         elif m and m.group(3) == agents_sha:
             status = "ALIGNED"
+        elif m:
+            status = "DRIFT"
         elif "AGENTS.md" in text:
             status = "UNTRACKED_LINK"
         else:
@@ -97,20 +100,37 @@ def apply_sync(
     s_root = (skills_root or (Path.home() / ".agents" / "skills")).expanduser().resolve()
     src_root = (source_root or Path(__file__).resolve().parent.parent.parent).expanduser().resolve()
 
-    bk = project_dir / "scripts" / "backup.py"
+    bk = project_dir / ".harnkit" / "scripts" / "backup.py"
+    if not bk.is_file():
+        bk = project_dir / "scripts" / "backup.py"
     if bk.is_file():
-        subprocess.run([sys.executable, str(bk), "--project", str(project_dir), "--reason", "ai-kit sync"], capture_output=True)
+        try:
+            bk_proc = subprocess.run(
+                [sys.executable, str(bk), "--project", str(project_dir), "--reason", "harnkit sync"],
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            if bk_proc.returncode != 0:
+                return {"ok": False, "error": f"Pre-sync backup failed (exit={bk_proc.returncode})"}
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "error": f"Pre-sync backup failed: {exc}"}
 
+    entry_files = {"harnkit": "SKILL.md", "caveman": "SKILL.md", "team-memory-mcp": "server.py"}
     synced_skills: list[str] = []
-    for name in ("harnkit", "caveman", "team-memory-mcp"):
-        src_dir = src_root / name
-        if src_dir.is_dir() and (src_dir / "SKILL.md").is_file():
-            dest = s_root / name
-            if dest.resolve() != src_dir.resolve():
-                if dest.exists():
-                    shutil.rmtree(dest)
-                shutil.copytree(src_dir, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-                synced_skills.append(name)
+    if src_root != s_root:
+        for name in ("harnkit", "caveman", "team-memory-mcp"):
+            src_dir = src_root / name
+            if src_dir.is_dir() and (src_dir / entry_files[name]).is_file():
+                dest = s_root / name
+                if dest.resolve() != src_dir.resolve():
+                    shutil.copytree(
+                        src_dir,
+                        dest,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                        dirs_exist_ok=True,
+                    )
+                    synced_skills.append(name)
 
     agents_file = project_dir / "AGENTS.md"
     updated_harnesses: list[str] = []
@@ -127,9 +147,15 @@ def apply_sync(
             content = fp.read_text(encoding="utf-8", errors="replace")
             cleaned = PROVENANCE_RE.sub("", content).rstrip()
             new_content = f"{cleaned}\n\n{marker}\n"
-            tmp = fp.with_suffix(fp.suffix + ".tmp")
-            tmp.write_text(new_content, encoding="utf-8", newline="\n")
-            os.replace(tmp, fp)
+            fd, tmp_name = tempfile.mkstemp(dir=str(fp.parent), prefix=f".{fp.name}.", suffix=".tmp")
+            tmp = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(new_content)
+                os.replace(tmp, fp)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
             updated_harnesses.append(rel)
 
     return {
@@ -158,6 +184,13 @@ def main(argv: list[str] | None = None) -> int:
         res = apply_sync(proj, skills_root=s_root, source_root=src_root, source_label=args.source_label)
     else:
         res = check_sync_status(proj, skills_root=s_root, source_root=src_root)
+
+    if not res.get("ok", True):
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"[ERR] {res.get('error', 'sync failed')}", file=sys.stderr)
+        return 1
 
     if args.json:
         print(json.dumps(res, indent=2, ensure_ascii=False))

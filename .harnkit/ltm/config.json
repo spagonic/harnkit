@@ -9,7 +9,8 @@
     "dist/**",
     "build/**",
     ".next/**",
-    "coverage/**"
+    "coverage/**",
+    ".harnkit/**"
   ],
   "sensitive_path_patterns": [
     ".env*",

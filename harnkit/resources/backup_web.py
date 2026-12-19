@@ -15,14 +15,11 @@ from __future__ import annotations
 import argparse
 import ctypes
 import datetime as dt
-import html
-import http.server
 import json
 import locale
+import math
 import os
 import shutil
-import urllib.parse
-import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -111,13 +108,17 @@ def collect_backups(
     allowed: set[Path] = set()
     now = dt.datetime.now()
 
-    def add_entry(backup_dir: Path, scope: str, project_name: str, project_path: str) -> None:
+    def add_entry(backup_dir: Path, scope: str, project_name: str, project_path: str, parent_root: Path) -> None:
+        if backup_dir.is_symlink():
+            return
         resolved = backup_dir.resolve()
+        if not resolved.is_relative_to(parent_root.resolve()):
+            return
         if resolved in allowed or not resolved.is_dir():
             return
         allowed.add(resolved)
         meta = read_meta(resolved)
-        ts = parse_timestamp(resolved.name, resolved.stat().st_ctime)
+        ts = parse_timestamp(resolved.name, resolved.stat().st_mtime)
         age_days = round((now - ts).total_seconds() / 86400.0, 2)
         size_b, file_cnt = dir_size_bytes(resolved)
         entries.append(
@@ -129,23 +130,27 @@ def collect_backups(
                 "reason": str(meta.get("reason") or ""),
                 "created_at": str(meta.get("created_at") or ts.strftime("%Y-%m-%dT%H:%M:%S")),
                 "age_days": age_days,
-                "files_count": int(meta.get("files_count") if meta.get("files_count") is not None else file_cnt),
+                "files_count": int(meta["files_count"]) if isinstance(meta.get("files_count"), (int, str)) and not isinstance(meta.get("files_count"), bool) else file_cnt,
                 "size_bytes": size_b,
                 "path": str(resolved),
             }
         )
 
     if global_root.is_dir():
+        g_resolved = global_root.resolve()
         for container in sorted(global_root.iterdir(), key=lambda p: p.name.lower()):
-            if not container.is_dir():
+            if container.is_symlink() or not container.is_dir():
                 continue
             if container.name.startswith("skills-"):
-                add_entry(container, "skills", "global-skills", str(Path.home() / ".agents" / "skills"))
+                add_entry(container, "skills", "global-skills", str(Path.home() / ".agents" / "skills"), g_resolved)
             else:
                 proj_label = container.name.rsplit("-", 1)[0] if "-" in container.name else container.name
+                c_resolved = container.resolve()
+                if not c_resolved.is_relative_to(g_resolved):
+                    continue
                 for sub in sorted(container.iterdir(), key=lambda p: p.name, reverse=True):
-                    if sub.is_dir():
-                        add_entry(sub, "global", proj_label, "")
+                    if sub.is_dir() and not sub.is_symlink():
+                        add_entry(sub, "global", proj_label, "", c_resolved)
 
     def _has_local_bk(p: Path) -> bool:
         return (p / ".harnkit" / "backup").is_dir() or (p / ".ai-kit-backup").is_dir()
@@ -157,17 +162,28 @@ def collect_backups(
         if _has_local_bk(scan_dir) and scan_dir.resolve() not in {p.resolve() for p in local_roots}:
             local_roots.append(scan_dir)
         for child in sorted(scan_dir.iterdir(), key=lambda p: p.name.lower()):
-            if child.is_dir() and _has_local_bk(child):
-                if child.resolve() not in {p.resolve() for p in local_roots}:
-                    local_roots.append(child)
+            if child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                child_res = child.resolve()
+                if not child_res.is_relative_to(scan_dir.resolve()):
+                    continue
+            except OSError:
+                continue
+            if _has_local_bk(child_res):
+                if child_res not in {p.resolve() for p in local_roots}:
+                    local_roots.append(child_res)
 
     for proj in local_roots:
         for bk_dir in (proj / ".harnkit" / "backup", proj / ".ai-kit-backup"):
-            if not bk_dir.is_dir():
+            if bk_dir.is_symlink() or not bk_dir.is_dir():
+                continue
+            bk_resolved = bk_dir.resolve()
+            if not bk_resolved.is_relative_to(proj.resolve()):
                 continue
             for sub in sorted(bk_dir.iterdir(), key=lambda p: p.name, reverse=True):
-                if sub.is_dir():
-                    add_entry(sub, "local", proj.name, str(proj.resolve()))
+                if sub.is_dir() and not sub.is_symlink():
+                    add_entry(sub, "local", proj.name, str(proj.resolve()), bk_resolved)
 
     entries.sort(key=lambda e: e["created_at"], reverse=True)
     return entries, allowed
@@ -455,125 +471,120 @@ def render_html(initial_data: dict[str, Any]) -> str:
     return HTML_TEMPLATE.replace("__INITIAL_DATA__", payload)
 
 
-def make_handler(global_root: Path, project_root: Path | None, scan_dir: Path | None, lang: str = "en"):
-    class BackupHandler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:
-            return
+def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    global_root: Path = ctx["backup_root"]
+    project_root: Path | None = ctx.get("project_root")
+    scan_dir: Path | None = ctx.get("scan_dir")
+    if path == "/api/backups":
+        q = (qs.get("q", [""])[0] or "").strip().lower()
+        scope = (qs.get("scope", ["all"])[0] or "all").strip().lower()
+        try:
+            min_age = float(qs.get("min_age_days", ["0"])[0] or 0)
+        except ValueError:
+            return 400, {"error": "invalid min_age_days"}
+        if not math.isfinite(min_age) or min_age < 0:
+            return 400, {"error": "min_age_days must be finite and >= 0"}
+        entries, _ = collect_backups(global_root, project_root, scan_dir)
+        out = [
+            e for e in entries
+            if (scope == "all" or e["scope"] == scope)
+            and e["age_days"] >= min_age
+            and (not q or q in " ".join([e["project_name"], e["project_path"], e["reason"], e["name"], e["path"]]).lower())
+        ]
+        return 200, {
+            "backups": out,
+            "total_count": len(out),
+            "total_size_bytes": sum(e["size_bytes"] for e in out),
+            "global_root": str(global_root),
+            "project_root": str(project_root) if project_root else None,
+        }
+    if path == "/api/backup-files":
+        raw_path = qs.get("path", [""])[0]
+        _, allowed = collect_backups(global_root, project_root, scan_dir)
+        target = Path(raw_path).resolve() if raw_path else None
+        if not target or target not in allowed:
+            return 403, {"error": "invalid or unauthorized backup path"}
+        files = [
+            {"path": f.relative_to(target).as_posix(), "size": f.stat().st_size}
+            for f in sorted(target.rglob("*")) if f.is_file()
+        ]
+        return 200, {"path": str(target), "files": files}
+    return 404, {"error": "not found"}
 
-        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
-            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
 
-        def _read_json_body(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length", "0") or "0")
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            return json.loads(raw.decode("utf-8"))
-
-        def do_GET(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            if parsed.path == "/":
-                entries, _ = collect_backups(global_root, project_root, scan_dir)
-                body = render_html({"lang": lang, "backups": entries}).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-
-            if parsed.path == "/api/backups":
-                qs = urllib.parse.parse_qs(parsed.query)
-                q = (qs.get("q", [""])[0] or "").strip().lower()
-                scope = (qs.get("scope", ["all"])[0] or "all").strip().lower()
-                min_age = float(qs.get("min_age_days", ["0"])[0] or 0)
-                entries, _ = collect_backups(global_root, project_root, scan_dir)
-                out = [
-                    e for e in entries
-                    if (scope == "all" or e["scope"] == scope)
-                    and e["age_days"] >= min_age
-                    and (not q or q in " ".join([e["project_name"], e["project_path"], e["reason"], e["name"], e["path"]]).lower())
-                ]
-                self._send_json(200, {
-                    "backups": out,
-                    "total_count": len(out),
-                    "total_size_bytes": sum(e["size_bytes"] for e in out),
-                    "global_root": str(global_root),
-                    "project_root": str(project_root) if project_root else None,
-                })
-                return
-
-            if parsed.path == "/api/backup-files":
-                qs = urllib.parse.parse_qs(parsed.query)
-                raw_path = qs.get("path", [""])[0]
-                _, allowed = collect_backups(global_root, project_root, scan_dir)
-                target = Path(raw_path).resolve() if raw_path else None
-                if not target or target not in allowed:
-                    self._send_json(403, {"error": "invalid or unauthorized backup path"})
-                    return
-                files = [
-                    {"path": f.relative_to(target).as_posix(), "size": f.stat().st_size}
-                    for f in sorted(target.rglob("*")) if f.is_file()
-                ]
-                self._send_json(200, {"path": str(target), "files": files})
-                return
-
-            self._send_json(404, {"error": "not found"})
-
-        def do_POST(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            body = self._read_json_body()
-            entries, allowed = collect_backups(global_root, project_root, scan_dir)
-
-            if parsed.path == "/api/purge":
-                dry_run = bool(body.get("dry_run", False))
-                removed: list[str] = []
-                errors: list[str] = []
-                freed = 0
-                by_path = {e["path"]: e for e in entries}
-                for raw in body.get("paths", []):
-                    target = Path(str(raw)).resolve()
-                    if target not in allowed:
-                        errors.append(f"unauthorized: {html.escape(str(raw))}")
-                        continue
-                    freed += by_path.get(str(target), {}).get("size_bytes", 0)
-                    if not dry_run:
-                        shutil.rmtree(target)
-                    removed.append(str(target))
-                self._send_json(200, {"dry_run": dry_run, "removed": removed, "freed_bytes": freed, "errors": errors})
-                return
-
-            if parsed.path == "/api/prune-old":
-                days = float(body.get("retention_days", 7))
-                scope = str(body.get("scope", "all")).lower()
-                dry_run = bool(body.get("dry_run", False))
-                removed = []
-                freed = 0
-                for e in entries:
-                    if (scope == "all" or e["scope"] == scope) and e["age_days"] >= days:
-                        target = Path(e["path"]).resolve()
-                        if target in allowed:
-                            freed += e["size_bytes"]
-                            if not dry_run:
-                                shutil.rmtree(target)
-                            removed.append(e["path"])
-                self._send_json(200, {"dry_run": dry_run, "retention_days": days, "removed": removed, "freed_bytes": freed})
-                return
-
-            self._send_json(404, {"error": "not found"})
-
-    return BackupHandler
+def handle_post(path: str, body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    global_root: Path = ctx["backup_root"]
+    project_root: Path | None = ctx.get("project_root")
+    scan_dir: Path | None = ctx.get("scan_dir")
+    entries, allowed = collect_backups(global_root, project_root, scan_dir)
+    if path == "/api/purge":
+        dry_run = bool(body.get("dry_run", False))
+        raw_paths = body.get("paths", [])
+        if not isinstance(raw_paths, list):
+            return 400, {"error": "paths must be a list"}
+        removed: list[str] = []
+        errors: list[str] = []
+        freed = 0
+        seen_targets: set[Path] = set()
+        by_path = {e["path"]: e for e in entries}
+        for raw in raw_paths:
+            try:
+                target = Path(str(raw)).resolve()
+            except (ValueError, OSError):
+                errors.append(f"invalid path: {str(raw)}")
+                continue
+            if target in seen_targets:
+                continue
+            seen_targets.add(target)
+            if target not in allowed:
+                errors.append(f"unauthorized: {str(raw)}")
+                continue
+            try:
+                if not dry_run and target.exists():
+                    shutil.rmtree(target)
+                freed += by_path.get(str(target), {}).get("size_bytes", 0)
+                removed.append(str(target))
+            except OSError as exc:
+                errors.append(f"delete failed: {exc}")
+        return 200, {"dry_run": dry_run, "removed": removed, "freed_bytes": freed, "errors": errors}
+    if path == "/api/prune-old":
+        raw_days = body.get("retention_days", 7)
+        if isinstance(raw_days, bool):
+            return 400, {"error": "invalid retention_days"}
+        try:
+            days = float(raw_days)
+        except (TypeError, ValueError):
+            return 400, {"error": "invalid retention_days"}
+        if not math.isfinite(days) or days < 0:
+            return 400, {"error": "retention_days must be finite and >= 0"}
+        scope = str(body.get("scope", "all")).lower()
+        if scope not in {"all", "global", "local", "skills"}:
+            return 400, {"error": "invalid scope"}
+        dry_run = bool(body.get("dry_run", False))
+        removed = []
+        freed = 0
+        errors = []
+        for e in entries:
+            if (scope == "all" or e["scope"] == scope) and e["age_days"] >= days:
+                target = Path(e["path"]).resolve()
+                if target in allowed:
+                    try:
+                        if not dry_run and target.exists():
+                            shutil.rmtree(target)
+                        freed += e["size_bytes"]
+                        removed.append(e["path"])
+                    except OSError as exc:
+                        errors.append(f"delete failed: {exc}")
+        return 200, {"dry_run": dry_run, "retention_days": days, "removed": removed, "freed_bytes": freed, "errors": errors}
+    return 404, {"error": "not found"}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AI-KIT Backup Web UI (search, inspect, purge).")
+    parser = argparse.ArgumentParser(description="HARNKIT Backup domain module (serves via harnkit_ui.py).")
     parser.add_argument("--project", default="", help="Project root path (default: auto-detected)")
     parser.add_argument("--backup-root", default="", help="Global backup root (default: ~/.ai-kit-backups)")
     parser.add_argument("--scan-dir", default="", help="Optional parent dir to also scan local .ai-kit-backup folders")
-    parser.add_argument("--port", type=int, default=0, help="HTTP port (0 = auto-select)")
+    parser.add_argument("--port", type=int, default=8765, help="HTTP port")
     parser.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
     parser.add_argument("--export-html", default="", help="Export static HTML snapshot and exit")
     parser.add_argument("--lang", choices=["auto", "en", "it"], default="auto", help="UI language")
@@ -592,18 +603,13 @@ def main() -> int:
         print(json.dumps({"action": "export_html", "path": str(out_path), "count": len(entries)}))
         return 0
 
-    handler = make_handler(global_root, project_root, scan_dir, lang=lang)
-    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler) as httpd:
-        port = httpd.server_address[1]
-        url = f"http://127.0.0.1:{port}/"
-        print(json.dumps({"action": "serve", "url": url, "global_root": str(global_root), "project": str(project_root)}))
-        if not args.no_browser and not os.environ.get("CI"):
-            webbrowser.open(url)
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            pass
-    return 0
+    from harnkit_ui import main as ui_main  # noqa: WPS433
+    ui_argv = ["--project", str(project_root), "--tab", "backup", "--backup-root", str(global_root), "--port", str(args.port), "--lang", args.lang]
+    if scan_dir:
+        ui_argv.extend(["--scan-dir", str(scan_dir)])
+    if args.no_browser:
+        ui_argv.append("--no-browser")
+    return ui_main(ui_argv)
 
 
 if __name__ == "__main__":

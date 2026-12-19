@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -58,9 +59,15 @@ class MergeFinding:
 
 def _atomic_write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(content, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _safe_rel(path: Path, root: Path) -> str:
@@ -275,12 +282,20 @@ def detect_text_conflicts(candidate: str, existing_items: list[tuple[str, str]])
 def _collect_markdown_files(docs_dir: Path) -> list[Path]:
     if not docs_dir.is_dir():
         return []
+    docs_root_res = docs_dir.resolve()
     skip_dirs = {".git", "assets", "__pycache__"}
     files: list[Path] = []
     for p in sorted(docs_dir.rglob("*.md"), key=lambda x: x.as_posix().lower()):
-        if any(part in skip_dirs for part in p.parts):
+        if p.is_symlink():
+            continue
+        if any(part in skip_dirs for part in p.relative_to(docs_dir).parts):
             continue
         if p.name.lower() == "readme.md":
+            continue
+        try:
+            if not p.resolve().is_relative_to(docs_root_res):
+                continue
+        except OSError:
             continue
         files.append(p)
     return files
@@ -298,9 +313,12 @@ def analyze_docs(
 
     def _ingest_root(base_dir: Path, label_root: Path) -> None:
         for md_file in _collect_markdown_files(base_dir):
+            try:
+                rel = _safe_rel(md_file, label_root)
+            except ValueError:
+                continue
             text = md_file.read_text(encoding="utf-8", errors="replace")
             if "<<<<<<<" in text and "=======" in text and ">>>>>>>" in text:
-                rel = _safe_rel(md_file, label_root)
                 findings.append(
                     MergeFinding(
                         kind="GIT_CONFLICT",
@@ -384,36 +402,42 @@ def analyze_docs(
     }
 
 
+def _resolve_harnkit_script(project_dir: Path, name: str) -> Path | None:
+    for cand in (
+        project_dir / ".harnkit" / "scripts" / name,
+        Path(__file__).resolve().parent / name,
+        project_dir / "scripts" / name,
+    ):
+        if cand.is_file():
+            return cand
+    return None
+
+
 def _run_backup(project_dir: Path, reason: str) -> None:
-    bk = project_dir / "scripts" / "backup.py"
-    if not bk.is_file():
-        bk = Path(__file__).resolve().parent / "backup.py"
-    if bk.is_file():
+    bk = _resolve_harnkit_script(project_dir, "backup.py")
+    if bk is not None:
         subprocess.run(
             [sys.executable, str(bk), "--project", str(project_dir), "--reason", reason],
             check=False,
             capture_output=True,
             text=True,
+            timeout=60,
         )
 
 
 def _scan_secrets(project_dir: Path, target_files: list[Path]) -> list[dict[str, Any]]:
-    sg = project_dir / "scripts" / "secret_guard.py"
-    if not sg.is_file():
-        sg = Path(__file__).resolve().parent / "secret_guard.py"
-    if not sg.is_file():
-        return []
+    sg = _resolve_harnkit_script(project_dir, "secret_guard.py")
+    if sg is None:
+        return [{"source": "secret_guard", "line": 0, "kind": "scan_error", "preview": "secret_guard.py not found (fail-closed)"}]
     try:
-        sys.path.insert(0, str(sg.parent))
+        if str(sg.parent) not in sys.path:
+            sys.path.insert(0, str(sg.parent))
         import secret_guard  # noqa: WPS433
 
-        findings = []
-        for f in target_files:
-            if f.is_file():
-                findings.extend(secret_guard.scan_file(f))
-        return findings
-    except Exception:
-        return []
+        existing = [f for f in target_files if f.is_file()]
+        return secret_guard.scan_paths(existing)
+    except Exception as exc:
+        return [{"source": "secret_guard", "line": 0, "kind": "scan_error", "preview": str(exc)}]
 
 
 def apply_identical_merges(project_dir: Path, analysis: dict[str, Any]) -> dict[str, Any]:
@@ -445,23 +469,29 @@ def apply_identical_merges(project_dir: Path, analysis: dict[str, Any]) -> dict[
         all_authors = list(dict.fromkeys([*sa.get("authors", []), *sb.get("authors", [])]))
         tag = format_author_tag(all_authors)
 
-        # Update attribution tag on section A
+        # Update attribution tag on section A only if B is also located
         text_a = pa.read_text(encoding="utf-8", errors="replace")
-        if sa["body"] in text_a:
+        text_b = pb.read_text(encoding="utf-8", errors="replace")
+        heading_prefix = f"{'#' * max(1, sb.get('level', 2))} {sb['heading']}" if sb.get("level", 0) > 0 else ""
+        if heading_prefix:
+            pat_b = re.compile(re.escape(heading_prefix) + r"\r?\n+" + re.escape(sb["body"]))
+        else:
+            pat_b = re.compile(re.escape(sb["body"]))
+        m_b = pat_b.search(text_b)
+        if sa["body"] in text_a and m_b is not None:
             cleaned_body = AUTHOR_TAG_RE.sub("", sa["body"]).strip()
             new_block = f"{tag}\n{cleaned_body}"
             _atomic_write(pa, text_a.replace(sa["body"], new_block, 1))
             modified.add(pa)
-
-        # Remove duplicate section B from pb
-        text_b = pb.read_text(encoding="utf-8", errors="replace")
-        heading_prefix = f"{'#' * max(1, sb.get('level', 2))} {sb['heading']}" if sb.get("level", 0) > 0 else ""
-        target_b = f"{heading_prefix}\n{sb['body']}".strip() if heading_prefix else sb["body"]
-        if target_b in text_b:
-            updated_b = re.sub(r"\n{3,}", "\n\n", text_b.replace(target_b, "", 1)).strip() + "\n"
-            _atomic_write(pb, updated_b)
-            modified.add(pb)
-            merged_count += 1
+            # Re-read if same file
+            if pb == pa:
+                text_b = pa.read_text(encoding="utf-8", errors="replace")
+                m_b = pat_b.search(text_b)
+            if m_b is not None:
+                updated_b = re.sub(r"\n{3,}", "\n\n", text_b[:m_b.start()] + text_b[m_b.end():]).strip() + "\n"
+                _atomic_write(pb, updated_b)
+                modified.add(pb)
+                merged_count += 1
 
     sec_findings = _scan_secrets(project_dir, sorted(modified))
     return {
@@ -485,11 +515,16 @@ def promote_ltm_to_shared(
     if not ckpt_file.is_file():
         return {"ok": False, "error": f"Missing {ckpt_file}"}
 
-    records = [
-        json.loads(line)
-        for line in ckpt_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        if line.strip()
-    ]
+    records: list[dict[str, Any]] = []
+    for line in ckpt_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                records.append(obj)
+        except json.JSONDecodeError:
+            continue
     if not records:
         return {"ok": False, "error": "No checkpoints in LTM store."}
 
@@ -512,20 +547,29 @@ def promote_ltm_to_shared(
         body_lines.extend(f"- {d}" for d in decisions)
     candidate_body = "\n".join(line for line in body_lines if line is not None).strip()
 
-    # 1. Secret scan on candidate text
-    sg = project_dir / "scripts" / "secret_guard.py"
-    if not sg.is_file():
-        sg = Path(__file__).resolve().parent / "secret_guard.py"
-    if sg.is_file():
-        sys.path.insert(0, str(sg.parent))
+    # 1. Secret & PII scan on candidate text (fail-closed)
+    sg = _resolve_harnkit_script(project_dir, "secret_guard.py")
+    if sg is None:
+        return {"ok": False, "error": "secret_guard.py not found; promotion blocked (fail-closed)."}
+    try:
+        if str(sg.parent) not in sys.path:
+            sys.path.insert(0, str(sg.parent))
         import secret_guard  # noqa: WPS433
 
-        hits = secret_guard.scan_text(candidate_body, source=f"ltm:{chosen.get('id', 'latest')}")
-        if hits:
-            return {"ok": False, "error": "Secret/PII detected in local checkpoint; promotion blocked.", "secrets": hits}
+        hits = secret_guard.scan_text(candidate_body, source=f"ltm:{chosen.get('id', 'latest')}", include_pii=True)
+    except Exception as exc:
+        return {"ok": False, "error": f"secret_guard scan failed; promotion blocked (fail-closed): {exc}"}
+    if hits:
+        return {"ok": False, "error": "Secret/PII detected in local checkpoint; promotion blocked.", "secrets": hits}
 
+    docs_root = (project_dir / "docs").resolve()
     target_path = (project_dir / target_doc).resolve()
-    _safe_rel(target_path, project_dir)
+    try:
+        _safe_rel(target_path, docs_root)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if target_path.suffix.lower() != ".md":
+        return {"ok": False, "error": f"Promotion target must be a .md file under docs/: {target_doc}"}
 
     # 2. Check redundancy/conflict against existing target doc
     conflicts: list[dict[str, Any]] = []
@@ -580,17 +624,26 @@ def promote_ltm_to_shared(
 
 
 def _discover_shared_cache(project_dir: Path) -> Path | None:
-    mcp_file = project_dir / ".mcp.json"
-    if mcp_file.is_file():
-        try:
-            data = json.loads(mcp_file.read_text(encoding="utf-8", errors="replace"))
-            env = (data.get("mcpServers") or {}).get("team-memory", {}).get("env") or {}
-            local_cache = env.get("TEAM_MEMORY_LOCAL_CACHE", "")
-            if local_cache and Path(local_cache).is_dir():
-                sub = str(env.get("TEAM_MEMORY_SUBDIR", "")).strip("/\\")
-                return Path(local_cache) / sub if sub else Path(local_cache)
-        except Exception:
-            pass
+        # Check .mcp.json and .vscode/mcp.json for team-memory cache
+    for rel_mcp in (".mcp.json", ".vscode/mcp.json"):
+        mcp_file = project_dir / rel_mcp
+        if mcp_file.is_file():
+            try:
+                data = json.loads(mcp_file.read_text(encoding="utf-8", errors="replace"))
+                srvs = data.get("mcpServers") or data.get("servers") or {}
+                env = (srvs.get("team-memory") or {}).get("env") or {}
+                local_cache = env.get("TEAM_MEMORY_LOCAL_CACHE", "")
+                if local_cache and Path(local_cache).is_dir():
+                    base = Path(local_cache).resolve()
+                    sub = str(env.get("TEAM_MEMORY_SUBDIR", "")).strip("/\\")
+                    if not sub:
+                        return base
+                    cand = (base / sub).resolve()
+                    if not cand.is_relative_to(base):
+                        return None
+                    return cand
+            except Exception:
+                pass
     return None
 
 

@@ -121,3 +121,11 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Sintomo**: Nei progetti con convenzione `tmp/` (es. `.github/copilot-instructions.md`, regole custom `AGENTS.md`), `ai_kit_setup.py` riscriveva `in \`tmp/\`` in `in \`.harnkit/tmp/\`` anche fuori da `AI-KIT:START...END`, eliminava `project/tmp/` se vuota e creava `.harnkit/tmp/` in `install_backup_script()`.
 - **Causa radice**: Confusione tra runtime HARNKIT (`.harnkit/`) e cartella scratch temporanea del progetto (`tmp/`), più `text.replace()` globale su `AGENTS.md` e `mkdir` residuo in `install_backup_script()`.
 - **Soluzione / Workaround**: `DEFAULT_TMP_DIR = "tmp"` (override opzionale via `--tmp-dir`), stop a `text.replace` fuori blocco e a `leg_tmp.rmdir()`, rimosso `mkdir` di `.harnkit/tmp` in `install_backup_script()`, e auto-healing in `ai_kit_setup.py` su `harnkit update` (`tmp_dir: .harnkit/tmp` -> `tmp`, ripristino `in \`tmp/\`` in `AGENTS.md`, rimozione `.harnkit/tmp/` vuota).
+
+
+## Lesson — Coverage, Dogfooding & Subprocess Traps (2026-12-19)
+
+- **Problem:** Initial `coverage.py` report showed only `28%` because (a) subprocesses weren't patched (`patch = ["subprocess"]`, `parallel = true`), (b) duplicate legacy copies in `scripts/` counted as `0%`, and (c) tests ran temp copies of `ltm.py` instead of `harnkit/resources/ltm.py`.
+- **Fix:** Removed legacy duplicates by migrating `AI-KIT` itself to `.harnkit/`, enabled `parallel = true` + `patch = ["subprocess"]` in `pyproject.toml`, pointed tests at `harnkit/resources/`, and isolated `HARNKIT_PROJECTS_FILE` in `test_08` (stopped leaking temp paths into `~/.harnkit-projects.json`).
+- **Result:** Real verified coverage climbed **28% → 72%** (`43/43` tests passing; `ruff` `E9,F,B,S` and `pyright` at `0 errors`).
+- **Prevention:** Always isolate global user state (`HARNKIT_PROJECTS_FILE`, `AI_KIT_LOG_FILE`) in E2E tests and run `python harnkit/scripts/ai_kit.py --version` / `help` to verify CLI branding & version visibility.

@@ -113,13 +113,15 @@ python "$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit.py" help
 
 | Comando | Cosa fa |
 |---|---|
-| `/harnkit help` | Elenca tutti i comandi disponibili e i parametri |
+| `/harnkit help` | Elenca tutti i comandi disponibili, versione e parametri |
+| `/harnkit --version` | Stampa la versione di HARNKIT (`--json` supportato) |
 | `/harnkit prereqs` | Pre-check prerequisiti OS (`Python >= 3.10`, `Git`, `gh`, skill) + guida installazione |
-| `/harnkit local-doc` | Apre Web UI documentazione & memoria locale LTM (`ltm_web.py`) |
-| `/harnkit shared-doc` | Apre Web UI documentazione condivisa su Git (`team_web.py`) |
+| `/harnkit ui` | Apre la Web UI unificata **HARNKIT Console** (`harnkit_ui.py`, tab: `overview`, `ltm`, `backup`, `observability`, `team`) |
+| `/harnkit local-doc` | Apre il pannello LTM nella HARNKIT Console (alias di `ui --tab ltm`) |
+| `/harnkit shared-doc` | Apre il pannello Team Docs nella HARNKIT Console (alias di `ui --tab team`) |
 | `/harnkit version` | Confronta versione global vs workspace e aggiorna (`self_update.py`) |
-| `/harnkit backup` | Esegue backup (se `--reason`) e apre Web UI ricerca/purge (`backup_web.py`) |
-| `/harnkit observability` | Apre Web UI Observability per ricerca/filtro/purge dei log NDJSON (`observability_web.py`) |
+| `/harnkit backup` | Esegue backup (se `--reason`) e apre il pannello Backup nella HARNKIT Console |
+| `/harnkit observability` | Apre il pannello Observability nella HARNKIT Console per log NDJSON |
 | `/harnkit setup` | Avvia wizard setup/migrazione (`--profile minimal\|standard\|enterprise`) |
 | `/harnkit doctor` | Verifica completa skill, progetto, LTM, `.mcp.json` e selftest MCP |
 | `/harnkit ci-check` | Gate CI/PR (`--strict --policy --scan-secrets`) |
@@ -154,9 +156,9 @@ Quando la memoria LTM cresce nel tempo, puoi ispezionarla, filtrarla, eliminare 
 
 ### Via Web UI (browser locale)
 ```bash
-python ltm/bin/ltm_web.py
+harnkit ui --tab ltm
 # Esporta snapshot HTML statico read-only:
-python ltm/bin/ltm_web.py --export-html tmp/ltm-snapshot.html
+python .harnkit/ltm/bin/ltm_web.py --export-html tmp/ltm-snapshot.html
 ```
 Dalla Web UI (`http://127.0.0.1:8765/`) puoi:
 - **Cercare e filtrare** per ID, testo, file o tab (`Checkpoints`, `Open Threads`, `Sessions`, `Events`).

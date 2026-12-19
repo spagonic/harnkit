@@ -20,7 +20,7 @@ harnkit doctor --project /path/repo-a
 If `project_drift` is reported, follow the printed `Fix:` command (e.g. `harnkit setup --yes` or `harnkit update`).
 
 ## LTM Maintenance (Anti-Bloat & Conflict Resolution)
-- Interactive Web UI: `harnkit local-doc` (or `python .harnkit/ltm/bin/ltm_web.py`)
+- Interactive Web UI: `harnkit ui --tab ltm` (alias: `harnkit local-doc`)
 - Preview harmonization: `harnkit ltm harmonize --dry-run`
 - Apply harmonization: `harnkit ltm harmonize --keep-last 20 --compact --confirm`
 - Selective delete: `harnkit ltm delete --store checkpoints --ids <id> --confirm`

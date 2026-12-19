@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import http.server
 import json
 import locale
 import os
 import sys
-import urllib.parse
-import webbrowser
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -56,9 +54,17 @@ def _list_log_files(target: Path) -> list[Path]:
         return [target]
     if not target.is_dir():
         return []
+    try:
+        raw_items = list(target.iterdir())
+    except OSError:
+        return []
     files = [
-        p for p in target.iterdir()
-        if p.is_file() and p.name.startswith("ai-kit") and (p.name.endswith(".jsonl") or ".jsonl." in p.name)
+        p for p in raw_items
+        if p.is_file()
+        and not p.is_symlink()
+        and p.name.startswith("ai-kit")
+        and not p.name.endswith((".lock", ".tmp"))
+        and (p.name.endswith(".jsonl") or ".jsonl." in p.name)
     ]
     return sorted(files, key=lambda p: p.name, reverse=True)
 
@@ -116,19 +122,29 @@ def delete_log_keys(target: Path, keys: list[str]) -> int:
             continue
 
     base_dir = target.parent if target.is_file() else target
+    allowed_files = {p.resolve() for p in _list_log_files(target)}
     removed = 0
     for fname, idx_set in by_file.items():
         if not idx_set:
             continue
-        fpath = (base_dir / fname).resolve()
-        if fpath.parent != base_dir.resolve() or not fpath.is_file():
+        try:
+            fpath = (base_dir / fname).resolve()
+        except (ValueError, OSError):
+            continue
+        if fpath not in allowed_files or fpath.parent != base_dir.resolve() or not fpath.is_file():
             continue
         lines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
         kept = [ln for i, ln in enumerate(lines) if i not in idx_set]
         removed += len(lines) - len(kept)
-        tmp = fpath.with_suffix(".jsonl.tmp")
-        tmp.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
-        os.replace(tmp, fpath)
+        fd, tmp_name = tempfile.mkstemp(dir=str(fpath.parent), prefix=f".{fpath.name}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("\n".join(kept) + ("\n" if kept else ""))
+            os.replace(tmp, fpath)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
     return removed
 
 
@@ -367,7 +383,7 @@ function render() {
     const args = (l.argv || []).join(' ');
     const err = l.error ? `<div style="color:#fca5a5">${esc(l.error)}</div>` : '';
     return `<tr>
-      <td><input type="checkbox" ${chk} onchange="toggleOne('${esc(key)}', this.checked)" /></td>
+      <td><input type="checkbox" ${chk} data-key="${esc(key)}" class="row-chk" /></td>
       <td class="mono">${esc(l.timestamp)}</td>
       <td><b>${esc(l.script)}</b> <span class="mono">(${esc(l.os || '')})</span></td>
       <td><span class="badge b-${esc(l.status)}">${esc(l.status)}</span></td>
@@ -375,6 +391,9 @@ function render() {
       <td><div class="mono">${esc(l.project || '')}</div><div class="mono">${esc(args)}</div>${err}</td>
     </tr>`;
   }).join('');
+  document.querySelectorAll('#rows .row-chk').forEach(el => {
+    el.addEventListener('change', () => toggleOne(el.getAttribute('data-key') || '', el.checked));
+  });
   const errs = list.filter(l => l.status === 'error').length;
   const avg = list.length ? (list.reduce((a, b) => a + (b.duration_ms || 0), 0) / list.length) : 0;
   document.getElementById('st-total').textContent = list.length;
@@ -518,108 +537,82 @@ def render_html(
     return HTML_TEMPLATE.replace("__INITIAL_DATA__", payload)
 
 
-def make_handler(target: Path, lang: str = "en", retention_days: int = 7):
-    class ObsHandler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:
-            return
+def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    target: Path = ctx["obs_target"]
+    logs, fcount, tbytes = read_logs(target)
+    if path == "/api/logs":
+        f_script = (qs.get("script") or [""])[0].strip()
+        f_project = (qs.get("project") or [""])[0].strip()
+        f_status = (qs.get("status") or [""])[0].strip()
+        out_logs = [
+            item for item in logs
+            if (not f_script or item.get("script") == f_script)
+            and (not f_project or item.get("project") == f_project)
+            and (not f_status or item.get("status") == f_status)
+        ]
+        return 200, {
+            "log_target": str(target),
+            "file_count": fcount,
+            "total_bytes": tbytes,
+            "total": len(out_logs),
+            "logs": out_logs,
+        }
+    if path == "/api/telemetry":
+        try:
+            days = max(1, min(36500, int((qs.get("days") or ["30"])[0] or "30")))
+        except (ValueError, OverflowError):
+            return 400, {"ok": False, "error": "invalid days"}
+        try:
+            here = Path(__file__).resolve().parent
+            for cand in (
+                here,
+                Path.home() / ".agents" / "skills" / "harnkit" / "resources",
+                Path.home() / ".agents" / "skills" / "ai-kit" / "resources",
+            ):
+                if cand.is_dir() and str(cand) not in sys.path:
+                    sys.path.insert(0, str(cand))
+            import transcript_telemetry  # noqa: WPS433
 
-        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
-            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            return 200, transcript_telemetry.collect_telemetry(days=days)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    return 404, {"error": "not found"}
 
-        def _read_json(self) -> dict[str, Any]:
-            n = int(self.headers.get("Content-Length", "0") or "0")
-            return json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
 
-        def do_GET(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            logs, fcount, tbytes = read_logs(target)
-            if parsed.path == "/":
-                body = render_html(
-                    logs, lang=lang, file_count=fcount, total_bytes=tbytes, retention_days=retention_days
-                ).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            if parsed.path == "/api/logs":
-                qs = urllib.parse.parse_qs(parsed.query)
-                f_script = (qs.get("script") or [""])[0].strip()
-                f_project = (qs.get("project") or [""])[0].strip()
-                f_status = (qs.get("status") or [""])[0].strip()
-                out_logs = [
-                    item for item in logs
-                    if (not f_script or item.get("script") == f_script)
-                    and (not f_project or item.get("project") == f_project)
-                    and (not f_status or item.get("status") == f_status)
-                ]
-                self._send_json(
-                    200,
-                    {
-                        "log_target": str(target),
-                        "file_count": fcount,
-                        "total_bytes": tbytes,
-                        "total": len(out_logs),
-                        "logs": out_logs,
-                    },
-                )
-                return
-            if parsed.path == "/api/telemetry":
-                qs = urllib.parse.parse_qs(parsed.query)
-                days = max(1, int((qs.get("days") or ["30"])[0] or "30"))
-                try:
-                    here = Path(__file__).resolve().parent
-                    for cand in (
-                        here,
-                        Path.home() / ".agents" / "skills" / "harnkit" / "resources",
-                        Path.home() / ".agents" / "skills" / "ai-kit" / "resources",
-                    ):
-                        if cand.is_dir() and str(cand) not in sys.path:
-                            sys.path.insert(0, str(cand))
-                    import transcript_telemetry  # noqa: WPS433
-
-                    self._send_json(200, transcript_telemetry.collect_telemetry(days=days))
-                except Exception as exc:
-                    self._send_json(500, {"ok": False, "error": str(exc)})
-                return
-            self._send_json(404, {"error": "not found"})
-
-        def do_POST(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            body = self._read_json()
-            if parsed.path == "/api/delete":
-                keys = [str(k) for k in (body.get("keys") or body.get("indices") or [])]
-                removed = delete_log_keys(target, keys)
-                self._send_json(200, {"removed": removed})
-                return
-            if parsed.path == "/api/purge-old":
-                days = max(1, int(body.get("days", retention_days)))
-                log_dir = target.parent if target.is_file() else target
-                res = purge_old_logs(log_dir=log_dir, retention_days=days)
-                self._send_json(200, res)
-                return
-            if parsed.path == "/api/clear":
-                for fpath in _list_log_files(target):
-                    fpath.write_text("", encoding="utf-8")
-                self._send_json(200, {"cleared": True})
-                return
-            self._send_json(404, {"error": "not found"})
-
-    return ObsHandler
+def handle_post(path: str, body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    target: Path = ctx["obs_target"]
+    retention_days: int = int(ctx.get("retention_days", 7))
+    if path == "/api/delete":
+        raw_keys = body.get("keys")
+        if raw_keys is None:
+            raw_keys = body.get("indices") or []
+        if not isinstance(raw_keys, list):
+            return 400, {"error": "keys must be a list"}
+        keys = [str(k) for k in raw_keys]
+        return 200, {"removed": delete_log_keys(target, keys)}
+    if path == "/api/purge-old":
+        raw_d = body.get("days", retention_days)
+        if isinstance(raw_d, bool):
+            return 400, {"error": "invalid days"}
+        try:
+            days = max(1, min(36500, int(raw_d)))
+        except (TypeError, ValueError, OverflowError):
+            return 400, {"error": "invalid days"}
+        log_dir = target.parent if target.is_file() else target
+        return 200, purge_old_logs(log_dir=log_dir, retention_days=days)
+    if path == "/api/clear":
+        for fpath in _list_log_files(target):
+            fpath.write_text("", encoding="utf-8")
+        return 200, {"cleared": True}
+    return 404, {"error": "not found"}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AI-KIT Observability Logs Web UI.")
+    parser = argparse.ArgumentParser(description="HARNKIT Observability domain module (serves via harnkit_ui.py).")
     parser.add_argument("--log-file", default="", help="Override NDJSON log file")
     parser.add_argument("--log-dir", default="", help="Override NDJSON log directory (default: ~/.ai-kit-logs)")
     parser.add_argument("--purge-days", type=int, default=-1, help="Purge daily log files older than N days and exit")
-    parser.add_argument("--port", type=int, default=0, help="HTTP port (0 = auto-select)")
+    parser.add_argument("--port", type=int, default=8765, help="HTTP port")
     parser.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
     parser.add_argument("--export-html", default="", help="Export static HTML snapshot and exit")
     parser.add_argument("--lang", choices=["auto", "en", "it"], default="auto", help="UI language")
@@ -646,18 +639,15 @@ def main() -> int:
         print(json.dumps({"action": "export_html", "path": str(out_path), "count": len(logs)}))
         return 0
 
-    handler = make_handler(target, lang=lang, retention_days=retention_days)
-    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler) as httpd:
-        port = httpd.server_address[1]
-        url = f"http://127.0.0.1:{port}/"
-        print(json.dumps({"action": "serve", "url": url, "log_target": str(target), "retention_days": retention_days}))
-        if not args.no_browser and not os.environ.get("CI"):
-            webbrowser.open(url)
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            pass
-    return 0
+    from harnkit_ui import main as ui_main  # noqa: WPS433
+    ui_argv = ["--tab", "observability", "--port", str(args.port), "--retention-days", str(retention_days), "--lang", args.lang]
+    if args.log_file:
+        ui_argv.extend(["--log-file", args.log_file])
+    if args.log_dir:
+        ui_argv.extend(["--log-dir", args.log_dir])
+    if args.no_browser:
+        ui_argv.append("--no-browser")
+    return ui_main(ui_argv)
 
 
 if __name__ == "__main__":

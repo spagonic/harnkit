@@ -63,7 +63,7 @@ Expected: `Result: PASS` (`"overall": "healthy"`, `"valid": true`, `"project_dri
 
 ## LTM Web UI, Delete & Harmonize
 
-- Launch Web UI: `python .harnkit/ltm/bin/ltm_web.py` (search, select/delete, conflict detection, harmonize, `--export-html`).
+- Launch Console (LTM tab): `harnkit ui --tab ltm` (or `python .harnkit/scripts/harnkit_ui.py --tab ltm`; snapshot via `python .harnkit/ltm/bin/ltm_web.py --export-html`).
 - Selective delete: `python .harnkit/ltm/bin/ltm.py delete --store checkpoints --ids <id> --confirm` (or `--match`, `--older-than-days`).
 - Harmonize: `python .harnkit/ltm/bin/ltm.py harmonize --keep-last 20 --compact --confirm`.
 
@@ -71,14 +71,16 @@ Expected: `Result: PASS` (`"overall": "healthy"`, `"valid": true`, `"project_dri
 
 When the user types `/harnkit <command>` (or legacy `/ai-kit <command>`) in chat (or runs `harnkit` / `ai_kit.py` from CLI), dispatch to `~/.agents/skills/harnkit/scripts/ai_kit.py` (Windows: `$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit.py`):
 
-- `/harnkit help`: list all commands and flags (`ai_kit.py help`)
+- `/harnkit help`: list all commands, version, and flags (`ai_kit.py help`)
+- `/harnkit --version`: print HARNKIT version (`--json` supported)
 - `/harnkit prereqs`: check OS prerequisites (`python >= 3.10`, `git`, `gh`, global skills) and print install hints (`prereq_check.py`)
-- `/harnkit local-doc`: launch LTM local docs/memory Web UI (`ltm/bin/ltm_web.py`)
-- `/harnkit shared-doc`: launch Git-backed shared team docs Web UI (`team-memory-mcp/team_web.py`)
+- `/harnkit ui`: launch unified **HARNKIT Console** Web UI (`harnkit_ui.py`, tabs: `overview`, `ltm`, `backup`, `observability`, `team`)
+- `/harnkit local-doc`: open LTM panel in HARNKIT Console (alias for `ui --tab ltm`)
+- `/harnkit shared-doc`: open Team Docs panel in HARNKIT Console (alias for `ui --tab team`)
 - `/harnkit version`: show global vs workspace vs remote versions (read-only)
 - `/harnkit update`: apply updates to global skills and workspace(s) (`--scan-dir`, `--projects`, `--wizard-mode`)
-- `/harnkit backup`: create backup (if `--reason` given) and launch Backup Web UI (`scripts/backup_web.py`)
-- `/harnkit observability`: launch Observability Web UI to search/filter/delete structured JSONL logs (`scripts/observability_web.py`)
+- `/harnkit backup`: create backup (if `--reason` given) and open Backup panel in HARNKIT Console
+- `/harnkit observability`: open Observability panel in HARNKIT Console for structured JSONL logs
 - `/harnkit setup`: run setup/migration wizard (`ai_kit_setup.py`)
 - `/harnkit doctor`: full health check (`check_install.py --with-mcp --strict`)
 - `/harnkit ci-check`: CI/PR gate (`check_install.py --strict --policy --scan-secrets`)

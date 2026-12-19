@@ -19,10 +19,13 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -91,13 +94,35 @@ def read_installed_meta(skills_root: Path) -> dict[str, Any]:
     return {}
 
 
-def http_get_bytes(url: str, token: str = "", timeout: int = 20) -> bytes:
-    headers = {"User-Agent": "ai-kit-updater/1.0"}
-    if token:
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        orig_parsed = urllib.parse.urlparse(req.full_url)
+        orig_local = orig_parsed.scheme == "http" and orig_parsed.hostname in ("127.0.0.1", "localhost")
+        parsed = urllib.parse.urlparse(newurl)
+        is_local = parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost") and orig_local
+        if parsed.scheme != "https" and not is_local:
+            raise urllib.error.HTTPError(newurl, code, f"Refusing insecure redirect to {newurl}", headers, fp)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and (parsed.hostname or "").lower() not in {"github.com", "api.github.com", "raw.githubusercontent.com"}:
+            new_req.remove_header("Authorization")
+        return new_req
+
+
+def http_get_bytes(url: str, token: str = "", timeout: int = 20, max_bytes: int = 50 * 1024 * 1024, extra_headers: dict[str, str] | None = None) -> bytes:
+    parsed = urllib.parse.urlparse(url)
+    is_local_http = parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+    if parsed.scheme != "https" and not is_local_http:
+        raise ValueError(f"Refusing non-HTTPS URL: {url}")
+    headers = {"User-Agent": "ai-kit-updater/1.0", **(extra_headers or {})}
+    if token and (parsed.hostname or "").lower() in {"github.com", "api.github.com", "raw.githubusercontent.com"}:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    req = urllib.request.Request(url, headers=headers)  # noqa: S310 — scheme validated above
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
+        data = resp.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise RuntimeError(f"Response exceeds {max_bytes} byte limit")
+        return data
 
 
 def fetch_remote_info(
@@ -174,9 +199,11 @@ def read_workspace_version(project: Path) -> str | None:
     if cfg_path:
         try:
             data = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+            if not isinstance(data, dict):
+                return "0.0.0"
             ver = data.get("ai_kit_version")
             return str(ver) if ver else "0.0.0"
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return "0.0.0"
     return None
 
@@ -222,21 +249,31 @@ def _write_registry(paths: list[Path]) -> None:
         "projects": sorted({str(p.resolve()) for p in paths}),
         "updated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    tmp = reg_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, reg_path)
+    fd, tmp_name = tempfile.mkstemp(dir=str(reg_path.parent), prefix=f".{reg_path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(payload, indent=2) + "\n")
+        os.replace(tmp, reg_path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
-def load_project_registry() -> tuple[list[Path], list[str]]:
-    """Return (valid_projects, pruned_missing_paths) and auto-prune deleted projects."""
+def _load_project_registry_safe() -> tuple[list[Path], list[str], bool]:
+    """Return (valid_projects, pruned_missing_paths, ok). ok=False if file exists but is unreadable/corrupt."""
     reg_path = _registry_path()
     if not reg_path.is_file():
-        return [], []
+        return [], [], True
     try:
         data = json.loads(reg_path.read_text(encoding="utf-8"))
-    except Exception:
-        return [], []
-    raw_list = data.get("projects", []) if isinstance(data, dict) else []
+        if not isinstance(data, dict):
+            return [], [], False
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return [], [], False
+    raw_list = data.get("projects", [])
+    if not isinstance(raw_list, list):
+        return [], [], False
     valid: list[Path] = []
     seen: set[str] = set()
     pruned: list[str] = []
@@ -259,6 +296,12 @@ def load_project_registry() -> tuple[list[Path], list[str]]:
             pruned.append(key)
     if pruned:
         _write_registry(valid)
+    return valid, pruned, True
+
+
+def load_project_registry() -> tuple[list[Path], list[str]]:
+    """Return (valid_projects, pruned_missing_paths) and auto-prune deleted projects."""
+    valid, pruned, _ = _load_project_registry_safe()
     return valid, pruned
 
 
@@ -272,7 +315,9 @@ def register_project(project: Path | None) -> bool:
         return False
     if not (resolved.is_dir() and _find_project_cfg(resolved) is not None):
         return False
-    valid, _ = load_project_registry()
+    valid, _, ok = _load_project_registry_safe()
+    if not ok:
+        return False
     if resolved not in valid:
         valid.append(resolved)
         _write_registry(valid)
@@ -335,11 +380,19 @@ def check_for_updates(
     if ttl_hours > 0 and meta.get("last_checked_at") and isinstance(meta.get("last_remote"), dict):
         try:
             last_dt = dt.datetime.fromisoformat(str(meta["last_checked_at"]))
-            age_h = (dt.datetime.now().astimezone() - last_dt).total_seconds() / 3600.0
-            if age_h < ttl_hours:
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=dt.timezone.utc)
+            age_h = (dt.datetime.now(dt.timezone.utc) - last_dt).total_seconds() / 3600.0
+            cache_key = meta.get("last_remote_key") or {}
+            same_source = (
+                cache_key.get("repo") == repo
+                and cache_key.get("branch") == branch
+                and cache_key.get("base_url", "") == base_url
+            ) if isinstance(cache_key, dict) and cache_key else True
+            if same_source and 0 <= age_h < ttl_hours:
                 remote = dict(meta["last_remote"])
                 remote_cached = True
-        except ValueError:
+        except (ValueError, TypeError):
             pass
 
     if remote is None:
@@ -350,6 +403,7 @@ def check_for_updates(
                 {
                     "last_checked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
                     "last_remote": remote,
+                    "last_remote_key": {"repo": repo, "branch": branch, "base_url": base_url},
                 },
             )
         except Exception as exc:
@@ -360,7 +414,8 @@ def check_for_updates(
 
     if remote is not None:
         newer_ver = version_tuple(remote["remote_version"]) > version_tuple(local_version)
-        newer_sha = bool(remote["remote_sha"] and local_sha and remote["remote_sha"] != local_sha)
+        same_or_newer = version_tuple(remote["remote_version"]) >= version_tuple(local_version)
+        newer_sha = bool(same_or_newer and remote["remote_sha"] and local_sha and remote["remote_sha"] != local_sha)
         first_track = bool(remote["remote_sha"] and not local_sha and remote["remote_version"] == local_version)
         update_available = newer_ver or newer_sha
         remote_version = remote["remote_version"]
@@ -420,8 +475,6 @@ def _spinner(label: str):
 
         return ProgressSpinner(label)
     except Exception:
-        from contextlib import nullcontext
-
         class _Noop:
             def update(self, _lbl: str) -> None:
                 pass
@@ -454,41 +507,79 @@ def apply_update(skills_root: Path, zip_url: str, remote_version: str, remote_sh
     with _spinner(f"Downloading HARNKIT v{remote_version}..."):
         raw_zip = http_get_bytes(zip_url, token=token, timeout=45)
     with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
-        bad = zf.testzip()
-        if bad is not None:
-            raise RuntimeError(f"Corrupted ZIP entry: {bad}")
+        max_files = 2000
+        max_bytes = 100 * 1024 * 1024
+        infos = zf.infolist()
+        if len(infos) > max_files:
+            raise RuntimeError(f"ZIP entry count exceeds limit ({len(infos)} > {max_files})")
 
         backup_dir = backup_skills(skills_root)
         prev_meta = read_installed_meta(skills_root)
         prev_version = parse_local_version(skills_root) or str(prev_meta.get("version") or "0.0.0")
         skills_root.mkdir(parents=True, exist_ok=True)
 
-        # Clean extract into staging temp inside skills_root, then replace target folders
-        staging = skills_root / ".ai-kit-update-staging"
-        if staging.exists():
-            shutil.rmtree(staging)
-        staging.mkdir(parents=True)
+        # Stream-extract into unique staging temp inside skills_root, then swap folders atomically with rollback
+        staging = Path(tempfile.mkdtemp(prefix=".harnkit-update-", dir=str(skills_root)))
+        staging_resolved = staging.resolve()
+        total_bytes = 0
         try:
-            for member in zf.infolist():
-                rel = Path(member.filename)
-                if rel.is_absolute() or ".." in rel.parts:
+            for member in infos:
+                ext_mode = member.external_attr >> 16
+                if stat.S_ISLNK(ext_mode):
                     continue
-                zf.extract(member, staging)
-                if os.name != "nt" and not member.is_dir():
-                    extracted = staging / rel
-                    mode = (member.external_attr >> 16) & 0o777
-                    if mode & 0o111 or rel.suffix == ".py":
-                        os.chmod(extracted, (mode or 0o644) | 0o111)
+                rel_raw = member.filename.replace("\\", "/")
+                rel = Path(rel_raw)
+                if rel.is_absolute() or ".." in rel.parts or (len(rel_raw) >= 2 and rel_raw[1] == ":"):
+                    continue
+                target_out = (staging / rel).resolve()
+                if not target_out.is_relative_to(staging_resolved):
+                    continue
+                if member.is_dir():
+                    target_out.mkdir(parents=True, exist_ok=True)
+                    continue
+                target_out.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src_f, open(target_out, "wb") as dst_f:
+                    while True:
+                        chunk = src_f.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise RuntimeError("ZIP uncompressed size exceeds 100 MB safety limit")
+                        dst_f.write(chunk)
+                if os.name != "nt":
+                    mode = (ext_mode & 0o755) or 0o644
+                    if (mode & 0o111) or rel.suffix == ".py":
+                        mode |= 0o100
+                    os.chmod(target_out, mode & 0o755)
 
             updated_dirs: list[str] = []
-            for folder in ("harnkit", "ai-kit", "caveman", "team-memory-mcp"):
-                src = staging / folder
-                if src.is_dir():
-                    dest = skills_root / folder
-                    if dest.exists():
-                        shutil.rmtree(dest)
-                    shutil.copytree(src, dest)
-                    updated_dirs.append(folder)
+            swapped: list[tuple[Path, Path | None, bool]] = []
+            try:
+                for folder in ("harnkit", "ai-kit", "caveman", "team-memory-mcp"):
+                    src = staging / folder
+                    if src.is_dir():
+                        dest = skills_root / folder
+                        old_dest: Path | None = None
+                        if dest.exists():
+                            old_dest = skills_root / f".{folder}.old-{os.getpid()}"
+                            if old_dest.exists():
+                                shutil.rmtree(old_dest)
+                            os.replace(dest, old_dest)
+                        swapped.append((dest, old_dest, False))
+                        os.replace(src, dest)
+                        swapped[-1] = (dest, old_dest, True)
+                        updated_dirs.append(folder)
+            except Exception:
+                for dest, old_dest, moved_new in reversed(swapped):
+                    if moved_new and dest.exists():
+                        shutil.rmtree(dest, ignore_errors=True)
+                    if old_dest and old_dest.exists():
+                        os.replace(old_dest, dest)
+                raise
+            for _, old_dest, _ in swapped:
+                if old_dest and old_dest.exists():
+                    shutil.rmtree(old_dest, ignore_errors=True)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
@@ -505,7 +596,9 @@ def apply_update(skills_root: Path, zip_url: str, remote_version: str, remote_sh
     if hk_dest.is_dir() and ak_dest.is_dir():
         shutil.rmtree(ak_dest, ignore_errors=True)
 
-    new_version = parse_local_version(skills_root) or remote_version
+    new_version = parse_local_version(skills_root)
+    if new_version == "0.0.0":
+        new_version = remote_version
     meta = {
         **prev_meta,
         "brand": "HARNKIT",
@@ -515,7 +608,13 @@ def apply_update(skills_root: Path, zip_url: str, remote_version: str, remote_sh
         "updated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
     _write_release_meta(skills_root, meta)
-    out: dict[str, Any] = {"updated_dirs": updated_dirs, "backup_dir": backup_dir, "installed": meta}
+    out: dict[str, Any] = {
+        "previous_version": prev_version,
+        "new_version": new_version,
+        "updated_dirs": updated_dirs,
+        "backup_dir": backup_dir,
+        "installed": meta,
+    }
     if _ver_tuple(prev_version) < (1, 1, 0) and _ver_tuple(new_version) >= (1, 1, 0):
         banner = (
             "====================================================================\n"
@@ -537,7 +636,9 @@ def sync_org_policy(project: Path, policy_url: str = "", token: str = "") -> dic
         cfg_file = _find_project_cfg(project)
         if cfg_file:
             try:
-                url = str(json.loads(cfg_file.read_text(encoding="utf-8")).get("policy_url", "")).strip()
+                cfg_obj = json.loads(cfg_file.read_text(encoding="utf-8", errors="replace"))
+                raw_url = cfg_obj.get("policy_url", "") if isinstance(cfg_obj, dict) else ""
+                url = raw_url.strip() if isinstance(raw_url, str) else ""
             except Exception:
                 url = ""
     if not url:
@@ -548,19 +649,27 @@ def sync_org_policy(project: Path, policy_url: str = "", token: str = "") -> dic
     if parsed.scheme != "https" and not is_local_http:
         return {"synced": False, "error": "policy_url must use https:// (or localhost for testing)"}
 
-    headers = {"Accept": "application/json", "User-Agent": "ai-kit-self-update"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310
-        raw = resp.read().decode("utf-8")
-    data = json.loads(raw)
+    try:
+        raw = http_get_bytes(url, token=token, timeout=15, max_bytes=2 * 1024 * 1024, extra_headers={"Accept": "application/json"}).decode("utf-8")
+        data = json.loads(raw)
+    except Exception as exc:
+        return {"synced": False, "error": str(exc)}
     if not isinstance(data, dict):
         return {"synced": False, "error": "remote policy must be a JSON object"}
-    out_file = project / "ai-kit.policy.json"
-    tmp_file = project / "ai-kit.policy.json.tmp"
-    tmp_file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp_file, out_file)
+    if (project / ".harnkit").is_dir() or (project / ".harnkit" / "config.json").is_file():
+        out_file = project / ".harnkit" / "policy.json"
+    else:
+        out_file = project / "ai-kit.policy.json"
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(out_file.parent), prefix=f".{out_file.name}.", suffix=".tmp")
+    tmp_file = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.replace(tmp_file, out_file)
+    except Exception as exc:
+        tmp_file.unlink(missing_ok=True)
+        return {"synced": False, "error": str(exc)}
     return {"synced": True, "url": url, "path": str(out_file)}
 
 
@@ -673,15 +782,18 @@ def _print_update_summary(payload: dict[str, Any]) -> None:
         print(f"[OK] Global skills up to date: v{chk.get('local_version')}")
     upgraded = payload.get("upgraded_projects") or []
     if upgraded:
-        ok_n = sum(1 for u in upgraded if u.get("setup_ok") and u.get("strict_check_ok"))
-        skip_n = sum(1 for u in upgraded if u.get("mode") == "skipped_up_to_date")
-        fail_n = len(upgraded) - ok_n
+        skip_modes = {"skipped_up_to_date", "skipped"}
+        skip_n = sum(1 for u in upgraded if u.get("mode") in skip_modes)
+        ok_n = sum(1 for u in upgraded if u.get("mode") not in skip_modes and u.get("setup_ok") and u.get("strict_check_ok"))
+        fail_n = len(upgraded) - ok_n - skip_n
         print(f"\nWorkspaces ({len(upgraded)} total: {ok_n} ok, {skip_n} skipped, {fail_n} failed):")
         for u in upgraded:
             name = Path(str(u.get("project", ""))).name or u.get("project", "")
             mode = u.get("mode", "")
             if mode == "skipped_up_to_date":
                 print(f"  [SKIP] {name:<24} up-to-date")
+            elif mode == "skipped":
+                print(f"  [SKIP] {name:<24} wizard required (non-interactive)")
             elif u.get("setup_ok") and u.get("strict_check_ok"):
                 print(f"  [OK  ] {name:<24} synced & verified")
             else:
@@ -827,7 +939,14 @@ def main() -> int:
         print(json.dumps(out_payload, indent=2))
     else:
         _print_update_summary(out_payload)
-    return 0
+    skip_modes = {"skipped_up_to_date", "skipped"}
+    has_fail = any(
+        isinstance(u, dict)
+        and u.get("mode") not in skip_modes
+        and not (u.get("setup_ok") and u.get("strict_check_ok"))
+        for u in upgraded
+    )
+    return 1 if has_fail else 0
 
 
 if __name__ == "__main__":
