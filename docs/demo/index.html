@@ -153,7 +153,7 @@
 <header>
   <div class="brand">
     <strong style="font-size:16px;letter-spacing:.06em;">HARNKIT</strong>
-    <span class="badge">ENTERPRISE TUTORIAL · v1.1.0</span>
+    <span class="badge">ENTERPRISE TUTORIAL · v1.3.1</span>
   </div>
   <div class="controls">
     <button onclick="prev()">← Prev</button>
@@ -215,8 +215,8 @@ harnkit prereqs
       <div class="kicker">harnkit setup --profile enterprise</div>
       <h1>${L==='it'?'Istanziazione sicura su qualsiasi repository':'Safe Setup on Any Repository'}</h1>
       <p class="lead">${L==='it'
-        ? 'I file .md già presenti in docs/ non vengono mai sovrascritti: setup aggiunge solo i template mancanti dopo aver creato un backup preventivo in .ai-kit-backup/.'
-        : 'Existing docs/*.md files are never overwritten: setup only adds missing structured templates after creating a backup in .ai-kit-backup/.'}</p>
+        ? 'I file .md già presenti in docs/ non vengono mai sovrascritti: setup aggiunge solo i template mancanti dopo aver creato un backup preventivo in .harnkit/backup/.'
+        : 'Existing docs/*.md files are never overwritten: setup only adds missing structured templates after creating a backup in .harnkit/backup/.'}</p>
       <div class="term"><span class="cmd">harnkit setup /percorso/progetto --profile enterprise \
   --team-git-url "https://github.com/org/team-memory.git" \
   --team-branch main --team-subdir docs</span>
@@ -261,13 +261,13 @@ harnkit prereqs
     it: "6. Local LTM Explorer (Web UI)",
     en: "6. Local LTM Explorer (Web UI)",
     render: (L) => `
-      <div class="kicker">harnkit local-doc · 127.0.0.1</div>
+      <div class="kicker">harnkit ui --tab ltm · 127.0.0.1</div>
       <h1>${L==='it'?'Memoria operativa locale e Harmonize':'Local Operational Memory &amp; Harmonize'}</h1>
       <p class="lead">${L==='it'
-        ? 'Esplora checkpoint, thread aperti, sessioni ed eventi JSONL, confronta il contesto sintetico last-recall.md e compatta i record duplicati con Harmonize.'
-        : 'Browse JSONL checkpoints, open threads, sessions, and events, inspect synthetic last-recall.md, and deduplicate records with Harmonize.'}</p>
+        ? 'Esplora checkpoint, thread aperti, sessioni ed eventi JSONL dentro l\'unica HARNKIT Console (riusando istanza già attiva), confronta last-recall.md e compatta i duplicati con Harmonize.'
+        : 'Browse JSONL checkpoints, open threads, sessions, and events inside the unified HARNKIT Console (reusing any running instance), inspect last-recall.md, and deduplicate records with Harmonize.'}</p>
       <img class="hero-img" src="../assets/ui-local-doc.png" alt="Local LTM Explorer" />
-      <div class="term"><span class="cmd">harnkit local-doc</span>
+      <div class="term"><span class="cmd">harnkit ui --tab ltm</span>
 <span class="cmd">harnkit ltm harmonize --keep-last 20 --compact --confirm</span></div>`
   },
   {
@@ -305,13 +305,13 @@ harnkit prereqs
     it: "9. Shared Team Docs & Filtro Account Git",
     en: "9. Shared Team Docs & Git Account Filter",
     render: (L) => `
-      <div class="kicker">harnkit shared-doc · #authorFilter</div>
+      <div class="kicker">harnkit ui --tab team · #authorFilter</div>
       <h1>${L==='it'?'Documentazione condivisa con attribuzione autore':'Shared Team Docs with Author Attribution'}</h1>
       <p class="lead">${L==='it'
         ? 'Cerca nei documenti condivisi su Git (decisions, lessons, architecture, handoffs) filtrando per Progetto, Cartella e Account Git.'
         : 'Search shared Git team docs (decisions, lessons, architecture, handoffs) filtering by Project, Folder, and Git Account.'}</p>
       <img class="hero-img" src="../assets/ui-shared-doc.png" alt="Shared Team Docs Web UI" />
-      <div class="term"><span class="cmd">harnkit shared-doc --pull</span>
+      <div class="term"><span class="cmd">harnkit ui --tab team</span>
 <span class="cmd">harnkit digest</span></div>`
   },
   {
@@ -337,7 +337,8 @@ harnkit prereqs
         ? 'Ogni modifica al progetto è preceduta da backup esterno. La Web UI permette ricerca per scope/progetto/età e purge controllato (>7 giorni).'
         : 'Every edit is preceded by an external backup. The Web UI supports filtering by scope/project/age and selective purge (>7 days).'}</p>
       <img class="hero-img" src="../assets/ui-backup.png" alt="Backup Manager Web UI" />
-      <div class="term"><span class="cmd">harnkit backup --reason "pre-refactor"</span></div>`
+      <div class="term"><span class="cmd">harnkit backup --reason "pre-refactor"</span>  <span class="ok"># CLI</span>
+<span class="cmd">harnkit ui --tab backup</span>                   <span class="ok"># HARNKIT Console</span></div>`
   },
   {
     it: "12. Sicurezza: Secret Guard, Git Hooks & CI",
@@ -348,20 +349,20 @@ harnkit prereqs
       <img class="hero-img" src="../assets/ai-kit-governance-telemetry.jpg" alt="HARNKIT Governance &amp; Telemetry" />
       <div class="term"><span class="cmd">harnkit hooks install</span>     <span class="ok"># pre-commit (secret-scan --staged) + pre-push (ci-check)</span>
 <span class="cmd">harnkit secret-scan --staged</span>
-<span class="cmd">harnkit ci-check</span>          <span class="ok"># strict install check + ai-kit.policy.json + secret scan</span></div>`
+<span class="cmd">harnkit ci-check</span>          <span class="ok"># strict install check + .harnkit/policy.json + secret scan</span></div>`
   },
   {
     it: "13. Telemetria Reale & Observability UI",
     en: "13. Real Transcript Telemetry & Observability UI",
     render: (L) => `
-      <div class="kicker">harnkit telemetry --web · harnkit observability</div>
+      <div class="kicker">harnkit ui --tab observability · harnkit telemetry --web</div>
       <h1>${L==='it'?'Dashboard reale dai log locali degli harness':'Real Visual Dashboard from Local Transcripts'}</h1>
       <p class="lead">${L==='it'
-        ? 'Scanner read-only su Claude Code, Codex, Kiro, Copilot e Antigravity (zero ritenzione prompt): mostra KPI reali e grafici per provider e skill dentro Observability Web UI.'
-        : 'Read-only scanner across Claude Code, Codex, Kiro, Copilot, and Antigravity (zero prompt retention): renders real KPIs and charts inside Observability Web UI.'}</p>
+        ? 'Scanner read-only su Claude Code, Codex, Kiro, Copilot e Antigravity (zero ritenzione prompt): KPI reali e grafici nella HARNKIT Console (cache overview 5s, cap DOM 200 righe per avvio istantaneo).'
+        : 'Read-only scanner across Claude Code, Codex, Kiro, Copilot, and Antigravity (zero prompt retention): real KPIs and charts inside the unified HARNKIT Console (5s overview cache, 200-row DOM cap for fast load).'}</p>
       <img class="hero-img" src="../assets/ui-observability.png" alt="Observability Web UI" />
-      <div class="term"><span class="cmd">harnkit telemetry</span>        <span class="ok"># riepilogo CLI</span>
-<span class="cmd">harnkit telemetry --web</span>  <span class="ok"># apre Web UI con KPI Cards + grafici Provider &amp; Skill (7d/30d/90d)</span></div>`
+      <div class="term"><span class="cmd">harnkit telemetry</span>                 <span class="ok"># riepilogo CLI</span>
+<span class="cmd">harnkit ui --tab observability</span>    <span class="ok"># HARNKIT Console (KPI + grafici 7d/30d/90d)</span></div>`
   },
   {
     it: "14. Test Report Automatico & Migrazione AI-KIT",
@@ -370,11 +371,11 @@ harnkit prereqs
       <div class="kicker">scripts/test_report.py · harnkit update</div>
       <h1>${L==='it'?'Verifica continua e upgrade sicuro da AI-KIT':'Continuous Verification &amp; Safe AI-KIT Upgrade'}</h1>
       <div class="grid">
-        <div class="card"><h3>Report Automatico (17/17 PASS)</h3><p>Esegue <code>verify_ai_kit.py</code>, <code>ltm selftest</code>, <code>MCP selftest</code> e 17 test E2E/unit salvando <code>ltm/reports/test-report-latest.md</code> + CI Summary.</p></div>
-        <div class="card"><h3>Upgrade &amp; Migrazione .harnkit/</h3><p><code>harnkit update --all</code> aggiorna skill e migra i workspace in <code>.harnkit/</code> con barra avanzamento <code>%</code> live.</p></div>
+        <div class="card"><h3>Report Automatico (43/43 PASS · 72% cov)</h3><p>Esegue <code>ruff</code> (<code>E9,F,B,S</code>), <code>pyright</code> (0 errori), <code>verify_ai_kit.py</code>, <code>ltm selftest</code>, <code>MCP selftest</code> e 43 test E2E/unit salvando <code>.harnkit/ltm/reports/test-report-latest.md</code>.</p></div>
+        <div class="card"><h3>Upgrade &amp; Migrazione .harnkit/</h3><p><code>harnkit update --all</code> aggiorna skill e migra tutti i workspace in <code>.harnkit/</code> (zero duplicati legacy, server unico <code>harnkit_ui.py</code>).</p></div>
       </div>
       <div class="term"><span class="cmd">python scripts/test_report.py</span>
-<span class="ok"># Overall Verdict: PASS (17/17 PASS) -&gt; ltm/reports/test-report-latest.md</span></div>`
+<span class="ok"># Overall Verdict: PASS (43/43 PASS) -&gt; .harnkit/ltm/reports/test-report-latest.md</span></div>`
   }
 ];
 
