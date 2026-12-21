@@ -130,7 +130,12 @@ python "$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit.py" help
 | `/harnkit doc-merge` | Rileva doc ridondanti/in conflitto/link rotti e unisce in sicurezza (`--shared`, `--apply`) |
 | `/harnkit promote` | Promuove un concetto/checkpoint LTM locale verso doc condivisa (`--id`, `--target`) |
 | `/harnkit sync` | Verifica/sincronizza skill globali e allineamento harness con provenienza (`--apply`) |
-| `/harnkit telemetry` | Telemetria reale da transcript harness (token API, tool call, uso skill) |
+| `/harnkit telemetry` | Telemetria reale da transcript harness & FinOps (`--project`, `--days`, `--billing-mode`, `--budget-usd`, `--budget-tokens`, `--pricing-file`) |
+| `/harnkit eval` | Eval suite su prompt/regole (`AGENTS.md`, `SKILL.md`) e matrice cross-harness (`agent_eval.py`) |
+| `/harnkit context` | Context packing BM25 (`--query`, `--budget-tokens`) e drift detection/auto-fix (`--drift [--fix]`) |
+| `/harnkit skill-audit` | Audit sicurezza statico skill/MCP + SBOM SHA-256 (`--sbom`, `--verify-sbom`) |
+| `/harnkit handoff` | Protocollo handoff multi-harness (`create\|list\|show\|validate`) |
+| `/harnkit guard` | Guardrail runtime comandi (`allow\|warn\|block`) e audit log hash-chained SHA-256 (`verify`) |
 | `/harnkit ltm <args>` | Passthrough CLI LTM (`health`, `search`, `sessions`, `harmonize`) |
 | `/harnkit mcp-probe` | Test live dei server MCP in `.mcp.json` |
 | `/harnkit install-cli` | Registra il comando globale `harnkit` nel terminale (`$PROFILE` / `~/.local/bin`) |

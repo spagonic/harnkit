@@ -274,10 +274,18 @@ HTML_TEMPLATE = r"""<!doctype html>
       <div class="tel-head">
         <h2 id="tel-title">Harness Telemetry (Real Transcripts)</h2>
         <div class="toolbar-grp">
+          <select id="tel-scope" onchange="loadTelemetry()" aria-label="Project scope">
+            <option value="all" selected>All Projects</option>
+            <option value="project">This Project</option>
+          </select>
+          <select id="tel-mode" onchange="loadTelemetry()" aria-label="Billing mode">
+            <option value="api" selected>API</option>
+            <option value="subscription">Subscription</option>
+          </select>
           <select id="tel-provider" onchange="renderTelemetry()" aria-label="Harness filter">
             <option value="">All Harnesses</option>
           </select>
-          <select id="tel-days" onchange="loadTelemetry(this.value)" aria-label="Telemetry window">
+          <select id="tel-days" onchange="loadTelemetry()" aria-label="Telemetry window">
             <option value="7">7d</option>
             <option value="30" selected>30d</option>
             <option value="90">90d</option>
@@ -289,6 +297,37 @@ HTML_TEMPLATE = r"""<!doctype html>
         <div class="tel-chart"><h3 id="tel-prov-lbl">Tool Calls by Harness</h3><div id="tel-providers"></div></div>
         <div class="tel-chart"><h3 id="tel-skill-lbl">Skill Activations</h3><div id="tel-skills"></div></div>
       </div>
+    </section>
+    <section id="ai-ops-panel" class="tel-panel" aria-label="AI Governance and Ops" style="margin-top:14px">
+      <div class="tel-head">
+        <div>
+          <h2 id="aiops-title" style="margin:0">AI Governance &amp; Ops</h2>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px">Live policy, eval, drift, supply-chain security, handoff &amp; audit chain checks</div>
+        </div>
+        <div class="toolbar-grp">
+          <button onclick="runAllAiChecks()" style="background:#0284c7;border-color:#38bdf8;color:#fff;font-weight:600">Run All Checks</button>
+          <button onclick="runAiGet('/api/ai/eval', 'Eval')">Eval</button>
+          <button onclick="runAiGet('/api/ai/drift', 'Drift')">Drift</button>
+          <button onclick="runAiPost('/api/ai/drift/fix', {}, 'Drift Fix')">Fix Drift</button>
+          <button onclick="runAiGet('/api/ai/skill-audit', 'Skill Audit')">Skill Audit</button>
+          <button onclick="runAiGet('/api/ai/handoffs', 'Handoffs')">Handoffs</button>
+          <button onclick="runAiGet('/api/ai/guard/verify', 'Guard Verify')">Guard Verify</button>
+        </div>
+      </div>
+      <div id="ai-ops-summary" class="tel-kpis" style="margin-top:10px"></div>
+      <div class="toolbar-grp" style="margin:12px 0">
+        <input id="ai-ctx-q" type="text" placeholder="Context BM25 query (e.g. backup policy)" style="flex:1;min-width:200px" />
+        <button onclick="runAiContext()">Search Context</button>
+        <input id="ai-guard-cmd" type="text" placeholder="Guard check cmd (e.g. git status)" style="flex:1;min-width:200px" />
+        <button onclick="runAiGuardCheck()">Check Cmd</button>
+      </div>
+      <div id="ai-ops-view" style="margin-top:8px">
+        <div style="padding:14px;border:1px dashed var(--border);border-radius:8px;color:var(--muted);font-size:13px">Select a check above or click <b>Run All Checks</b> to inspect live governance status.</div>
+      </div>
+      <details id="ai-ops-raw-wrap" style="margin-top:10px;display:none">
+        <summary style="cursor:pointer;font-size:12px;color:var(--muted)">Raw JSON payload</summary>
+        <pre id="ai-ops-out" style="margin:6px 0 0;padding:10px;background:#020617;color:#cbd5e1;border:1px solid #334155;border-radius:8px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
+      </details>
     </section>
     <div class="table-wrapper" tabindex="0" role="region" aria-label="Observability logs">
     <table>
@@ -448,8 +487,12 @@ populateFilters();
 render();
 function fmtNum(n) { return Number(n || 0).toLocaleString(); }
 let TEL_DATA = null;
-function loadTelemetry(days) {
-  fetch(`/api/telemetry?days=${encodeURIComponent(days || 30)}`).then(r => r.json()).then(t => {
+function loadTelemetry(daysArg) {
+  const days = daysArg || (document.getElementById('tel-days') ? document.getElementById('tel-days').value : 30);
+  const scope = document.getElementById('tel-scope') ? document.getElementById('tel-scope').value : 'all';
+  const mode = document.getElementById('tel-mode') ? document.getElementById('tel-mode').value : 'api';
+  const url = `/api/telemetry?days=${encodeURIComponent(days)}&scope=${encodeURIComponent(scope)}&billing_mode=${encodeURIComponent(mode)}`;
+  fetch(url).then(r => r.json()).then(t => {
     if (!t || !t.totals) return;
     TEL_DATA = t;
     const sel = document.getElementById('tel-provider');
@@ -473,18 +516,30 @@ function renderTelemetry() {
     input_tokens: provMatch.input_tokens,
     output_tokens: provMatch.output_tokens,
     cache_read_tokens: provMatch.cache_read_tokens,
-    cache_hit_pct: provMatch.cache_hit_pct != null ? provMatch.cache_hit_pct : 0,
+    cache_hit_pct: provMatch.cache_hit_pct != null ? provMatch.cache_hit_pct : (provMatch.input_tokens > 0 ? Math.round((provMatch.cache_read_tokens / provMatch.input_tokens) * 1000) / 10 : 0),
     fresh_input_tokens: Math.max(0, (provMatch.input_tokens || 0) - (provMatch.cache_read_tokens || 0)),
-    token_providers: provMatch.tokens_reported ? [provMatch.provider] : [],
+    estimated_cost_usd: provMatch.estimated_cost_usd != null ? provMatch.estimated_cost_usd : 0,
+    estimated_cost_eur: provMatch.estimated_cost_eur != null ? provMatch.estimated_cost_eur : 0,
+    cache_savings_usd: provMatch.cache_savings_usd != null ? provMatch.cache_savings_usd : 0,
+    token_providers: (provMatch.tokens_reported || provMatch.input_tokens > 0 || provMatch.output_tokens > 0) ? [provMatch.provider] : [],
   } : t.totals;
   const hitPct = tot.cache_hit_pct != null ? Number(tot.cache_hit_pct) : (tot.input_tokens > 0 ? Math.round((tot.cache_read_tokens / tot.input_tokens) * 1000) / 10 : 0);
   const freshIn = tot.fresh_input_tokens != null ? Number(tot.fresh_input_tokens) : Math.max(0, (tot.input_tokens || 0) - (tot.cache_read_tokens || 0));
-  const tokSrc = (tot.token_providers && tot.token_providers.length) ? tot.token_providers.join(', ') : 'none';
+  const derivedSrc = (tot.token_providers && tot.token_providers.length)
+    ? tot.token_providers
+    : (t.providers || []).filter(p => (p.input_tokens || 0) > 0 || (p.output_tokens || 0) > 0).map(p => p.provider);
+  const tokSrc = derivedSrc.length ? derivedSrc.join(', ') : 'none';
+  const mode = t.billing_mode || 'api';
+  const costTitle = mode === 'subscription' ? 'API-equiv Value' : 'Est Cost';
+  const estUsd = Number(tot.estimated_cost_usd || 0).toFixed(2);
+  const estEur = Number(tot.estimated_cost_eur || 0).toFixed(2);
+  const savUsd = Number(tot.cache_savings_usd || 0).toFixed(2);
   const noTokMsg = LANG === 'it' ? 'token API non loggati localmente' : 'API tokens not logged locally';
   document.getElementById('tel-kpis').innerHTML = `
     <div class="tel-kpi"><span>Sessions</span><b>${fmtNum(tot.sessions)}</b></div>
     <div class="tel-kpi"><span>Tool Calls</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
     <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} fresh · src: ${esc(tokSrc)}</div></div>
+    <div class="tel-kpi"><span>${costTitle}</span><b>$${estUsd} <small style="font-size:11px;color:var(--muted)">(€${estEur})</small></b><div class="kpi-sub">Cache savings: $${savUsd}</div></div>
     <div class="tel-kpi highlight">
       <span>Prompt Cache Hit</span>
       <b>${hitPct}%</b>
@@ -496,8 +551,10 @@ function renderTelemetry() {
   document.getElementById('tel-providers').innerHTML = activeProvs.length
     ? activeProvs.map(p => {
         const pct = Math.max(4, Math.round((p.tool_calls / maxCalls) * 100));
-        const tokDetail = p.tokens_reported
-          ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>cached: <b>${fmtNum(p.cache_read_tokens)}</b>${p.cache_hit_pct != null ? ` (${p.cache_hit_pct}%)` : ''}</span>`
+        const hasTok = Boolean(p.tokens_reported || (p.input_tokens || 0) > 0 || (p.output_tokens || 0) > 0);
+        const pHit = p.cache_hit_pct != null ? p.cache_hit_pct : ((p.input_tokens || 0) > 0 ? Math.round(((p.cache_read_tokens || 0) / p.input_tokens) * 1000) / 10 : null);
+        const tokDetail = hasTok
+          ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>cached: <b>${fmtNum(p.cache_read_tokens)}</b>${pHit != null ? ` (${pHit}%)` : ''}</span>`
           : `<span>${noTokMsg}</span>`;
         return `<div class="prov-card">
           <div class="bar-row" style="margin-bottom:2px"><span><b>${esc(p.provider)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)} calls</span></div>
@@ -516,6 +573,150 @@ function renderTelemetry() {
     : '<div class="meta">No skill hits in window.</div>';
 }
 loadTelemetry(30);
+const AI_STATUS = {};
+function badgeHtml(txt, kind) {
+  const cls = kind === 'ok' ? 'b-ok' : (kind === 'warn' ? 'b-interrupted' : 'b-error');
+  return `<span class="badge ${cls}">${esc(txt)}</span>`;
+}
+function renderAiSummary() {
+  const el = document.getElementById('ai-ops-summary');
+  if (!el) return;
+  const defs = [
+    { key: 'Eval', label: 'Agent Eval' },
+    { key: 'Drift', label: 'Doc Drift' },
+    { key: 'Skill Audit', label: 'Skill Audit' },
+    { key: 'Handoffs', label: 'Handoffs' },
+    { key: 'Guard Verify', label: 'Audit Chain' },
+  ];
+  el.innerHTML = defs.map(d => {
+    const s = AI_STATUS[d.key];
+    if (!s) return `<div class="tel-kpi"><span>${d.label}</span><b style="color:var(--muted);font-size:14px">Pending</b><div class="kpi-sub">Click to check</div></div>`;
+    return `<div class="tel-kpi"><span>${d.label}</span><b style="font-size:16px">${esc(s.value)}</b><div class="kpi-sub">${badgeHtml(s.badge, s.kind)} ${esc(s.sub || '')}</div></div>`;
+  }).join('');
+}
+function updateAiSummaryFromResult(label, data) {
+  if (!data || typeof data !== 'object') return;
+  if (label === 'Eval' && data.summary) {
+    AI_STATUS['Eval'] = { value: `${data.summary.passed}/${data.summary.total} passed`, badge: data.ok ? 'PASS' : 'FAIL', kind: data.ok ? 'ok' : 'err', sub: `~${fmtNum(data.summary.total_estimated_tokens)} tok` };
+  } else if (label === 'Drift') {
+    AI_STATUS['Drift'] = { value: `${data.drift_count || 0} missing`, badge: data.ok ? 'OK' : 'DRIFT', kind: data.ok ? 'ok' : 'warn', sub: `${data.scanned_docs || 0} docs` };
+  } else if (label === 'Drift Fix') {
+    AI_STATUS['Drift'] = { value: `${data.remaining_drift_count || 0} missing`, badge: data.ok ? 'OK' : 'PARTIAL', kind: data.ok ? 'ok' : 'warn', sub: `fixed ${data.fixed_count || 0}` };
+  } else if (label === 'Skill Audit') {
+    AI_STATUS['Skill Audit'] = { value: `${data.high || 0} high / ${data.medium || 0} med`, badge: data.ok ? 'PASS' : 'FAIL', kind: data.ok ? 'ok' : 'err', sub: `${data.scanned_files || 0} files` };
+  } else if (label === 'Handoffs') {
+    const cnt = (data.handoffs || []).length;
+    AI_STATUS['Handoffs'] = { value: `${cnt} packets`, badge: 'READY', kind: 'ok', sub: 'multi-harness' };
+  } else if (label === 'Guard Verify') {
+    AI_STATUS['Guard Verify'] = { value: `${data.entries || 0} entries`, badge: data.ok ? 'INTACT' : 'TAMPERED', kind: data.ok ? 'ok' : 'err', sub: data.broken_at ? `broken @ ${data.broken_at}` : 'SHA-256 chain' };
+  }
+  renderAiSummary();
+}
+function renderAiStructured(label, data) {
+  if (!data || data.error) {
+    return `<div style="padding:12px;border-radius:8px;border:1px solid var(--err);background:rgba(239,68,68,.08)">${badgeHtml('ERROR', 'err')} ${esc((data && data.error) || 'Unknown error')}</div>`;
+  }
+  if (label === 'Eval') {
+    const rows = (data.results || []).map(r => `<tr><td class="mono">${esc(r.id)}</td><td class="mono">${esc(r.file)}</td><td>${badgeHtml(r.ok ? 'PASS' : 'FAIL', r.ok ? 'ok' : 'err')}</td><td>~${fmtNum(r.estimated_tokens)}</td><td>${esc((r.issues || []).join('; ') || '—')}</td></tr>`).join('');
+    return `<div style="margin-bottom:8px;font-size:13px">${badgeHtml(data.ok ? 'PASS' : 'FAIL', data.ok ? 'ok' : 'err')} Suite <b>${esc(data.suite || 'default')}</b> · ~${fmtNum((data.summary || {}).total_estimated_tokens || 0)} total tokens</div><table><thead><tr><th>Check ID</th><th>File</th><th>Status</th><th>Est. Tokens</th><th>Issues</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  if (label === 'Drift') {
+    if (!(data.findings || []).length) return `<div style="padding:12px;border-radius:8px;border:1px solid #166534;background:rgba(34,197,94,.08)">${badgeHtml('OK', 'ok')} Zero stale path references across <b>${fmtNum(data.scanned_docs || 0)}</b> documents.</div>`;
+    const rows = data.findings.map(f => `<tr><td class="mono">${esc(f.doc)}:${esc(f.line)}</td><td class="mono">${esc(f.missing_path)}</td><td class="mono">${esc(f.hint || '—')}</td></tr>`).join('');
+    return `<div style="margin-bottom:8px;font-size:13px">${badgeHtml('DRIFT', 'warn')} Found <b>${data.drift_count}</b> stale references in ${data.scanned_docs} docs.</div><table><thead><tr><th>Location</th><th>Missing Path</th><th>Suggested Move</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  if (label === 'Drift Fix') {
+    const fxRows = (data.fixed || []).map(fx => `<tr><td class="mono">${esc(fx.doc)}</td><td class="mono">${esc(fx.from)}</td><td class="mono">${esc(fx.to)}</td><td>x${esc(fx.count)}</td></tr>`).join('');
+    return `<div style="margin-bottom:8px;font-size:13px">${badgeHtml(data.ok ? 'OK' : 'PARTIAL', data.ok ? 'ok' : 'warn')} Fixed <b>${data.fixed_count || 0}</b> refs · Remaining: <b>${data.remaining_drift_count || 0}</b></div>${fxRows ? `<table><thead><tr><th>Doc</th><th>Old Path</th><th>New Path</th><th>Count</th></tr></thead><tbody>${fxRows}</tbody></table>` : ''}`;
+  }
+  if (label === 'Skill Audit') {
+    if (!(data.findings || []).length) return `<div style="padding:12px;border-radius:8px;border:1px solid #166534;background:rgba(34,197,94,.08)">${badgeHtml('PASS', 'ok')} Clean supply-chain audit across <b>${fmtNum(data.scanned_files || 0)}</b> files (0 high, 0 medium).</div>`;
+    const rows = data.findings.map(f => `<tr><td>${badgeHtml(String(f.severity || '').toUpperCase(), f.severity === 'high' ? 'err' : 'warn')}</td><td class="mono">${esc(f.rule)}</td><td class="mono">${esc(f.file)}:${esc(f.line)}</td><td class="mono">${esc(f.snippet)}</td></tr>`).join('');
+    return `<div style="margin-bottom:8px;font-size:13px">${badgeHtml(data.ok ? 'PASS' : 'FAIL', data.ok ? 'ok' : 'err')} Scanned ${data.scanned_files} files · <b>${data.high}</b> high, <b>${data.medium}</b> medium</div><table><thead><tr><th>Severity</th><th>Rule</th><th>Location</th><th>Snippet</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  if (label === 'Handoffs') {
+    const list = data.handoffs || [];
+    if (!list.length) return `<div style="padding:12px;border-radius:8px;border:1px solid var(--border);color:var(--muted);font-size:13px">${badgeHtml('EMPTY', 'ok')} No handoff packets yet. Create one via CLI: <span class="mono">harnkit handoff create --objective "..."</span></div>`;
+    const rows = list.map(h => `<tr><td class="mono">${esc(h.id)}</td><td>${esc(h.from_harness)} → ${esc(h.to_harness)}</td><td>${badgeHtml(h.status || 'open', 'ok')}</td><td>${esc(h.objective)}</td></tr>`).join('');
+    return `<table><thead><tr><th>ID</th><th>Route</th><th>Status</th><th>Objective</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  if (label === 'Guard Verify') {
+    return `<div style="padding:14px;border-radius:8px;border:1px solid ${data.ok ? '#166534' : 'var(--err)'};background:${data.ok ? 'rgba(34,197,94,.08)' : 'rgba(239,68,68,.08)'}">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">${badgeHtml(data.ok ? 'CHAIN INTACT' : 'TAMPERED', data.ok ? 'ok' : 'err')} <b>${fmtNum(data.entries || 0)}</b> verified entries</div>
+      <div class="mono" style="font-size:12px">Ledger: ${esc(data.path || '—')}${data.broken_at ? ` · Broken at line ${esc(data.broken_at)} (${esc(data.reason || '')})` : ''}</div>
+    </div>`;
+  }
+  if (label === 'Guard Check') {
+    const d = String(data.decision || 'allow').toLowerCase();
+    const kind = d === 'block' ? 'err' : (d === 'warn' ? 'warn' : 'ok');
+    const rules = [...(data.blocks || []), ...(data.warnings || [])];
+    return `<div style="padding:14px;border-radius:8px;border:1px solid var(--border);background:#0b1220">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">${badgeHtml(d.toUpperCase(), kind)} <span class="mono" style="font-size:12px">sha256: ${esc((data.command_sha256 || '').slice(0, 16))}…</span></div>
+      <div style="font-size:13px;color:var(--muted)">Triggered rules: <b>${esc(rules.length ? rules.join(', ') : 'none (safe)')}</b></div>
+    </div>`;
+  }
+  if (label === 'Context BM25') {
+    const chunks = data.chunks || [];
+    if (!chunks.length) return `<div style="padding:12px;color:var(--muted)">No matching chunks for query <b>${esc(data.query || '')}</b>.</div>`;
+    return `<div style="margin-bottom:8px;font-size:13px">${badgeHtml('PACKED', 'ok')} <b>${chunks.length}</b> chunks · ~${fmtNum(data.used_tokens || 0)} / ${fmtNum(data.budget_tokens || 0)} tokens</div>` +
+      chunks.map(c => `<div style="padding:10px 12px;margin-bottom:8px;border:1px solid var(--border);border-radius:8px;background:#0b1220"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><span class="mono" style="color:var(--accent)">${esc(c.path)}</span><span style="color:var(--muted)">score ${esc(c.score)} · ~${esc(c.estimated_tokens)} tok</span></div><div style="font-size:12px;white-space:pre-wrap;color:#e2e8f0">${esc(c.text)}</div></div>`).join('');
+  }
+  return `<div class="mono">${esc(JSON.stringify(data, null, 2))}</div>`;
+}
+function showAiOut(label, data) {
+  updateAiSummaryFromResult(label, data);
+  const view = document.getElementById('ai-ops-view');
+  if (view) view.innerHTML = renderAiStructured(label, data);
+  const wrap = document.getElementById('ai-ops-raw-wrap');
+  const el = document.getElementById('ai-ops-out');
+  if (wrap) wrap.style.display = 'block';
+  if (el) el.textContent = JSON.stringify(data, null, 2);
+}
+async function runAiGet(url, label, renderView = true) {
+  if (renderView) {
+    const view = document.getElementById('ai-ops-view');
+    if (view) view.innerHTML = `<div style="padding:12px;color:var(--muted);font-size:13px">Running ${esc(label)}…</div>`;
+  }
+  try {
+    const r = await fetch(url);
+    const d = await r.json();
+    if (renderView) showAiOut(label, d);
+    else updateAiSummaryFromResult(label, d);
+  } catch (e) {
+    if (renderView) showAiOut(label, { ok: false, error: String(e) });
+  }
+}
+async function runAllAiChecks() {
+  await Promise.all([
+    runAiGet('/api/ai/eval', 'Eval', false),
+    runAiGet('/api/ai/drift', 'Drift', false),
+    runAiGet('/api/ai/skill-audit', 'Skill Audit', false),
+    runAiGet('/api/ai/handoffs', 'Handoffs', false),
+    runAiGet('/api/ai/guard/verify', 'Guard Verify', false),
+  ]);
+  runAiGet('/api/ai/eval', 'Eval', true);
+}
+async function runAiPost(url, payload, label) {
+  const view = document.getElementById('ai-ops-view');
+  if (view) view.innerHTML = `<div style="padding:12px;color:var(--muted);font-size:13px">Running ${esc(label)}…</div>`;
+  try {
+    const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload || {}) });
+    showAiOut(label, await r.json());
+  } catch (e) {
+    showAiOut(label, { ok: false, error: String(e) });
+  }
+}
+function runAiContext() {
+  const q = (document.getElementById('ai-ctx-q').value || '').trim();
+  if (!q) { showAiOut('Context BM25', { ok: false, error: 'Enter a query' }); return; }
+  runAiGet(`/api/ai/context?q=${encodeURIComponent(q)}&budget=400`, 'Context BM25');
+}
+function runAiGuardCheck() {
+  const cmd = (document.getElementById('ai-guard-cmd').value || '').trim();
+  if (!cmd) { showAiOut('Guard Check', { ok: false, error: 'Enter a command' }); return; }
+  runAiPost('/api/ai/guard/check', { cmd }, 'Guard Check');
+}
+renderAiSummary();
 </script>
 </body>
 </html>
@@ -542,8 +743,36 @@ def render_html(
     return HTML_TEMPLATE.replace("__INITIAL_DATA__", payload)
 
 
+def _import_resource_mod(mod_name: str):
+    """Import a HARNKIT resource module with strict priority order (never stale ai-kit legacy)."""
+    here = Path(__file__).resolve().parent
+    cands = (
+        here,
+        here.parent.parent / "harnkit" / "resources",
+        Path.home() / ".agents" / "skills" / "harnkit" / "resources",
+        Path.home() / ".agents" / "skills" / "ai-kit" / "resources",
+    )
+    chosen_dir: Path | None = None
+    for cand in cands:
+        if (cand / f"{mod_name}.py").is_file():
+            chosen_dir = cand
+            break
+    if chosen_dir is not None:
+        c_str = str(chosen_dir)
+        if c_str in sys.path:
+            sys.path.remove(c_str)
+        sys.path.insert(0, c_str)
+        old_mod = sys.modules.get(mod_name)
+        if old_mod is not None:
+            old_file = getattr(old_mod, "__file__", "") or ""
+            if old_file and Path(old_file).resolve().parent != chosen_dir.resolve():
+                del sys.modules[mod_name]
+    return __import__(mod_name)
+
+
 def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     target: Path = ctx["obs_target"]
+    project_root = Path(ctx.get("project_root") or Path.cwd()).resolve()
     logs, fcount, tbytes = read_logs(target)
     if path == "/api/logs":
         f_script = (qs.get("script") or [""])[0].strip()
@@ -567,18 +796,62 @@ def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tupl
             days = max(1, min(36500, int((qs.get("days") or ["30"])[0] or "30")))
         except (ValueError, OverflowError):
             return 400, {"ok": False, "error": "invalid days"}
+        scope = ((qs.get("scope") or ["all"])[0] or "all").strip().lower()
+        mode = ((qs.get("billing_mode") or [""])[0] or "").strip().lower() or None
+        if mode and mode not in ("api", "subscription", "hybrid"):
+            return 400, {"ok": False, "error": "invalid billing_mode"}
+        proj_arg = project_root if scope == "project" else None
         try:
-            here = Path(__file__).resolve().parent
-            for cand in (
-                here,
-                Path.home() / ".agents" / "skills" / "harnkit" / "resources",
-                Path.home() / ".agents" / "skills" / "ai-kit" / "resources",
-            ):
-                if cand.is_dir() and str(cand) not in sys.path:
-                    sys.path.insert(0, str(cand))
-            import transcript_telemetry  # noqa: WPS433
-
-            return 200, transcript_telemetry.collect_telemetry(days=days)
+            transcript_telemetry = _import_resource_mod("transcript_telemetry")
+            return 200, transcript_telemetry.collect_telemetry(
+                days=days,
+                project=proj_arg,
+                billing_mode=mode,
+            )
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/eval":
+        try:
+            agent_eval = _import_resource_mod("agent_eval")
+            suite = agent_eval.default_suite(project_root)
+            return 200, agent_eval.run_eval_suite(project_root, suite)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/drift":
+        try:
+            context_pack = _import_resource_mod("context_pack")
+            return 200, context_pack.detect_drift(project_root)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/context":
+        query = ((qs.get("q") or [""])[0] or "").strip()
+        if not query:
+            return 400, {"ok": False, "error": "missing query param 'q'"}
+        try:
+            budget = max(40, min(8000, int((qs.get("budget") or ["400"])[0] or "400")))
+        except (ValueError, OverflowError):
+            return 400, {"ok": False, "error": "invalid budget"}
+        try:
+            context_pack = _import_resource_mod("context_pack")
+            return 200, context_pack.pack_context(project_root, query, budget_tokens=budget)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/skill-audit":
+        try:
+            skill_audit = _import_resource_mod("skill_audit")
+            return 200, skill_audit.audit_project(project_root)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/handoffs":
+        try:
+            handoff = _import_resource_mod("handoff")
+            return 200, {"ok": True, "handoffs": handoff.list_handoffs(project_root)}
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/guard/verify":
+        try:
+            runtime_guard = _import_resource_mod("runtime_guard")
+            return 200, runtime_guard.verify_audit(project_root)
         except Exception as exc:
             return 500, {"ok": False, "error": str(exc)}
     return 404, {"error": "not found"}
@@ -586,7 +859,23 @@ def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tupl
 
 def handle_post(path: str, body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     target: Path = ctx["obs_target"]
+    project_root = Path(ctx.get("project_root") or Path.cwd()).resolve()
     retention_days: int = int(ctx.get("retention_days", 7))
+    if path == "/api/ai/drift/fix":
+        try:
+            context_pack = _import_resource_mod("context_pack")
+            return 200, context_pack.fix_drift(project_root)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+    if path == "/api/ai/guard/check":
+        cmd = str(body.get("cmd") or "").strip()
+        if not cmd:
+            return 400, {"ok": False, "error": "missing 'cmd'"}
+        try:
+            runtime_guard = _import_resource_mod("runtime_guard")
+            return 200, runtime_guard.evaluate_command(cmd, project=project_root)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
     if path == "/api/delete":
         raw_keys = body.get("keys")
         if raw_keys is None:

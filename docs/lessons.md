@@ -57,7 +57,7 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Area**: `ai_kit_setup.py` / `team-memory-mcp` / `check_install.py`
 - **Sintomo**: (1) `fatal: unable to get password from user` su push memoria quando l'account `gh` attivo non è quello con accesso al repo; (2) Copilot VS Code non carica `team-memory` (legge `.vscode/mcp.json`, non `.mcp.json`); (3) re-run del setup cancellava env custom in `.mcp.json`; (4) `--team-subdir`/`--author` solo via edit manuale `.ai-kit.json`; (5) `check_install --with-mcp` crash `TimeoutExpired` (selftest ~55s su Windows vs timeout 30s).
 - **Causa radice**: helper globale `gh auth git-credential` usa l'account attivo; setup scriveva solo `.mcp.json` sovrascrivendo `env`; `run_cmd` non gestiva timeout.
-- **Soluzione / Workaround**: v1.1.6: `--team-gh-user`/`--team-git-email` → `scripts/git_credential_gh_user.py` iniettato via `GIT_CONFIG_*` (no `gh auth switch`, no token su file); `.vscode/mcp.json` se harness `copilot`; merge env; flag `--team-subdir`/`--author`; `scripts/mcp_probe.py` per verifica E2E; timeout selftest 180s + gestione `TimeoutExpired`.
+- **Soluzione / Workaround**: v1.1.6: `--team-gh-user`/`--team-git-email` → `harnkit/resources/git_credential_gh_user.py` iniettato via `GIT_CONFIG_*` (no `gh auth switch`, no token su file); `.vscode/mcp.json` se harness `copilot`; merge env; flag `--team-subdir`/`--author`; `harnkit/resources/mcp_probe.py` per verifica E2E; timeout selftest 180s + gestione `TimeoutExpired`.
 
 ### [2026-12-13] `ai-kit update` richiedeva 2 esecuzioni e test E2E inquinavano `~/.ai-kit-logs/`
 - **Autore**: AI-KIT Session
@@ -68,7 +68,7 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 
 ### [2026-12-15] Conflitti numerici mascherati da `IDENTICAL` e metadata ADR in `doc_merge` / `server.py`
 - **Autore**: Carlo S.
-- **Area**: `scripts/doc_merge.py` / `team-memory-mcp/server.py`
+- **Area**: `harnkit/resources/doc_merge.py` / `team-memory-mcp/server.py`
 - **Sintomo**: (1) Due sezioni uguali tranne la porta (`8080` vs `9090`) avevano `SequenceMatcher` > `0.92` e venivano classificate `IDENTICAL` invece di `CONFLICT`; (2) in `server.py` le righe metadati ADR (`Data`, `Autore`, `Stato`) diluivano la similarità sotto `0.35`.
 - **Causa radice**: Ordine di valutazione (`ratio >= 0.92` prima del check conflitti) e confronto sul blocco ADR grezzo incluse le righe metadati.
 - **Soluzione / Workaround**: Valutare `_has_conflicting_values()` prima di `IDENTICAL` in `doc_merge.py`; filtrare le righe metadati in `server.py._detect_section_conflicts()` e combinare `SequenceMatcher` con overlap sui token.
@@ -114,6 +114,13 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Sintomo**: Comandi lunghi (`update --all`, `doctor`) senza avanzamento `%`, output JSON grezzo in terminale, `doctor`/`ltm` eseguiti fuori progetto generavano errori.
 - **Causa radice**: Mancanza di formatter CLI separati da `--json` e di guard sul contesto progetto.
 - **Soluzione / Workaround**: Output human-friendly + colori ANSI su TTY di default (tabella `telemetry`, riepiloghi `update`/`projects`/`setup`/`ltm`) con `--json` per CI/test; `ProgressSpinner` con barra `%` su `stderr` (`ui_progress.py`); `doctor` globale fuori progetto e blocco `[INFO]` per comandi project-only.
+
+### [2026-12-21] `test_04_self_update_check_and_apply` inquinava `~/.harnkit-projects.json` causando prune ricorrente
+- **Autore**: Carlo S.
+- **Area**: `tests/test_ai_kit.py` / `tests/test_coverage_boost.py` / `harnkit/scripts/self_update.py`
+- **Sintomo**: Ogni `harnkit update --all` riportava `Pruned missing projects: 1` senza indicare il percorso, anche con tutti i 22 progetti reali presenti e validi.
+- **Causa radice**: `test_04_self_update_check_and_apply` eseguiva `self_update.py` senza `HARNKIT_PROJECTS_FILE`, registrando directory temporanee poi eliminate nel registro reale `~/.harnkit-projects.json`; inoltre `self_update.py` stampava solo il conteggio dei progetti rimossi.
+- **Soluzione / Workaround**: Isolato `HARNKIT_PROJECTS_FILE` (e `AI_KIT_LOG_DIR`) a livello modulo in `tests/test_ai_kit.py` e `tests/test_coverage_boost.py` (più env dedicato in `test_04`), e aggiornato `self_update.py` per stampare anche i path prunati (`  - <path>`).
 
 ### [2026-12-17] `.harnkit/tmp/` confliggeva con le regole di progetto su `tmp/` (`v1.2.6` -> `v1.2.7`)
 - **Autore**: Carlo S.

@@ -15,7 +15,7 @@ A **zero-dependency** (Python 3.10+ stdlib-only), cross-OS (**Windows / Linux**,
 
 ![HARNKIT Enterprise Demo](docs/assets/ai-kit-architecture-hero.jpg)
 
-Step-by-step tutorial & video storyboard: [docs/tutorials/enterprise-demo.md](docs/tutorials/enterprise-demo.md) ([Italiano](docs/tutorials/enterprise-demo.it.md)) · Extended Feature-by-Feature Guide: [docs/tutorials/deep-dive.md](docs/tutorials/deep-dive.md) ([Italiano](docs/tutorials/deep-dive.it.md)) · [Interactive Animated Walkthrough](https://spagonic.github.io/harnkit/demo/).
+Step-by-step tutorial & video storyboard: [docs/tutorials/enterprise-demo.md](docs/tutorials/enterprise-demo.md) ([Italiano](docs/tutorials/enterprise-demo.it.md)) · Extended Feature-by-Feature Guide: [docs/tutorials/deep-dive.md](docs/tutorials/deep-dive.md) ([Italiano](docs/tutorials/deep-dive.it.md)) · AI Capabilities & Use Cases: [docs/tutorials/ai-capabilities.md](docs/tutorials/ai-capabilities.md) ([Italiano](docs/tutorials/ai-capabilities.it.md)) · [Interactive Animated Walkthrough](https://spagonic.github.io/harnkit/demo/).
 
 ---
 
@@ -116,7 +116,12 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 | `harnkit doc-merge` | Detect redundant/conflicting/broken-link docs & merge safely (`--shared`, `--apply`) |
 | `harnkit promote` | Promote local LTM checkpoint/concept to shared docs (`--id`, `--target`) |
 | `harnkit sync` | Check/sync global skills & harness alignment with provenance (`--apply`) |
-| `harnkit telemetry` | Read-only harness transcript telemetry (real API tokens, tool calls, skill usage) |
+| `harnkit telemetry` | Read-only harness transcript telemetry & FinOps (`--project`, `--days`, `--billing-mode`, `--budget-usd`, `--budget-tokens`, `--pricing-file`) |
+| `harnkit eval` | Run prompt/rule eval suite & cross-harness matrix (`agent_eval.py`) |
+| `harnkit context` | BM25 context packing (`--query`, `--budget-tokens`) & doc/rule drift check/auto-fix (`--drift [--fix]`) |
+| `harnkit skill-audit` | Static security audit for skills/MCP + SHA-256 SBOM (`--sbom`, `--verify-sbom`) |
+| `harnkit handoff` | Multi-harness handoff packet protocol (`create\|list\|show\|validate`) |
+| `harnkit guard` | Runtime command guardrails (`allow\|warn\|block`) & SHA-256 hash-chained audit log (`verify`) |
 | `harnkit ltm <args>` | Pass-through to LTM CLI (`health`, `search`, `sessions`, `harmonize`) |
 | `harnkit mcp-probe` | Probe live MCP servers configured in `.mcp.json` |
 | `harnkit install-cli` | Install global `harnkit` terminal shim (`WindowsApps`/`$PROFILE` or `~/.local/bin`) |
@@ -151,6 +156,12 @@ harnkit/
 │       ├── ai_kit_log.py                     # Unified NDJSON observability logger (Datadog/Vector-ready)
 │       ├── observability_web.py              # Observability domain module (API + HTML panel)
 │       ├── secret_guard.py                   # Stdlib-only Secret & PII scanner/redactor
+│       ├── transcript_telemetry.py           # Read-only transcript telemetry & FinOps/subscription ROI
+│       ├── agent_eval.py                     # Prompt/rule eval suite & cross-harness comparison
+│       ├── context_pack.py                   # Stdlib BM25 context packer & drift detector/fixer
+│       ├── skill_audit.py                    # Skill/MCP static security audit & SHA-256 SBOM
+│       ├── handoff.py                        # Multi-harness handoff packet protocol
+│       ├── runtime_guard.py                  # Runtime command guardrails & hash-chained audit log
 │       ├── ltm.py                            # Stdlib-only LTM CLI
 │       ├── ltm_web.py                        # LTM domain module (API + HTML panel)
 │       ├── ltm-operations.md                 # LTM operations & JSONL format reference

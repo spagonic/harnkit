@@ -62,7 +62,12 @@ COMMANDS_EN: list[tuple[str, str]] = [
     ("doc-merge", "Detect redundant/conflicting docs & merge safely (doc_merge.py)"),
     ("promote", "Promote local LTM checkpoint/concept to shared docs (doc_merge.py --promote)"),
     ("sync", "Check/sync global skills & harness alignment with provenance (sync_mgr.py)"),
-    ("telemetry", "Real harness transcript telemetry: tokens, tool calls, skill usage"),
+    ("telemetry", "Real harness transcript telemetry & FinOps costs (--project, --days, --budget-usd)"),
+    ("eval", "Run prompt/rule eval suite & cross-harness matrix (agent_eval.py)"),
+    ("context", "BM25 context packing & AGENTS/docs drift detection (context_pack.py)"),
+    ("skill-audit", "Static security audit & SHA-256 SBOM for skills/MCP (skill_audit.py)"),
+    ("handoff", "Multi-harness handoff packet protocol (create|list|show|validate)"),
+    ("guard", "Runtime command guardrails & hash-chained audit log (runtime_guard.py)"),
     ("ltm", "Pass-through to LTM CLI (health, search, sessions, harmonize, ...)"),
     ("mcp-probe", "Probe configured MCP servers in .mcp.json (mcp_probe.py)"),
     ("install-cli", "Install global `harnkit` terminal command (Windows/macOS/Linux)"),
@@ -85,7 +90,12 @@ COMMANDS_IT: list[tuple[str, str]] = [
     ("doc-merge", "Rileva doc ridondanti/in conflitto e unisce in sicurezza (doc_merge.py)"),
     ("promote", "Promuove un concetto/checkpoint LTM locale verso doc condivisa (doc_merge.py --promote)"),
     ("sync", "Verifica/sincronizza skill globali e allineamento harness con provenienza (sync_mgr.py)"),
-    ("telemetry", "Telemetria reale da transcript harness: token API, tool call, uso skill"),
+    ("telemetry", "Telemetria reale da transcript harness & costi FinOps (--project, --days, --budget-usd)"),
+    ("eval", "Esegue eval suite prompt/regole e matrice cross-harness (agent_eval.py)"),
+    ("context", "Context packing BM25 e rilevamento drift AGENTS/docs (context_pack.py)"),
+    ("skill-audit", "Audit sicurezza statico e SBOM SHA-256 per skill/MCP (skill_audit.py)"),
+    ("handoff", "Protocollo handoff multi-harness (create|list|show|validate)"),
+    ("guard", "Guardrail runtime comandi e audit log hash-chained (runtime_guard.py)"),
     ("ltm", "Passthrough CLI LTM (health, search, sessions, harmonize, ...)"),
     ("mcp-probe", "Testa server MCP configurati in .mcp.json (mcp_probe.py)"),
     ("install-cli", "Installa comando globale `harnkit` per terminale (Windows/macOS/Linux)"),
@@ -616,7 +626,26 @@ def main(argv: list[str] | None = None) -> int:
                 w_args = ["--lang", lang, *w_args]
             return _run([sys.executable, str(ui_py), "--project", str(proj), "--tab", "observability", *w_args], cwd=proj, lang=lang)
         tel_py = next((p for p in (proj / ".harnkit" / "scripts" / "transcript_telemetry.py", proj / "scripts" / "transcript_telemetry.py", RESOURCES_DIR / "transcript_telemetry.py") if p.is_file()), RESOURCES_DIR / "transcript_telemetry.py")
-        return _run([sys.executable, str(tel_py), *rest], cwd=proj, lang=lang)
+        tel_args = list(rest)
+        if known.project.strip() and "--project" not in tel_args:
+            tel_args = ["--project", str(proj), *tel_args]
+        return _run([sys.executable, str(tel_py), *tel_args], cwd=proj, lang=lang)
+
+    if cmd in ("eval", "context", "skill-audit", "handoff", "guard"):
+        script_map = {
+            "eval": "agent_eval.py",
+            "context": "context_pack.py",
+            "skill-audit": "skill_audit.py",
+            "handoff": "handoff.py",
+            "guard": "runtime_guard.py",
+        }
+        mod_name = script_map[cmd]
+        mod_py = next(
+            (p for p in (proj / ".harnkit" / "scripts" / mod_name, proj / "scripts" / mod_name, RESOURCES_DIR / mod_name) if p.is_file()),
+            RESOURCES_DIR / mod_name,
+        )
+        m_args = list(rest) if "--project" in rest else ["--project", str(proj), *rest]
+        return _run([sys.executable, str(mod_py), *m_args], cwd=proj, lang=lang)
 
     if cmd == "ltm":
         if not _require_project(cmd, proj, lang):

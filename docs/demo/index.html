@@ -352,30 +352,48 @@ harnkit prereqs
 <span class="cmd">harnkit ci-check</span>          <span class="ok"># strict install check + .harnkit/policy.json + secret scan</span></div>`
   },
   {
-    it: "13. Telemetria Reale & Observability UI",
-    en: "13. Real Transcript Telemetry & Observability UI",
+    it: "13. Telemetria FinOps & Observability UI",
+    en: "13. FinOps Telemetry & Observability UI",
     render: (L) => `
       <div class="kicker">harnkit ui --tab observability · harnkit telemetry --web</div>
-      <h1>${L==='it'?'Dashboard reale dai log locali degli harness':'Real Visual Dashboard from Local Transcripts'}</h1>
+      <h1>${L==='it'?'Dashboard reale FinOps & abbonamenti':'Real FinOps &amp; Subscription Dashboard'}</h1>
       <p class="lead">${L==='it'
-        ? 'Scanner read-only su Claude Code, Codex, Kiro, Copilot e Antigravity (zero ritenzione prompt): KPI reali e grafici nella HARNKIT Console (cache overview 5s, cap DOM 200 righe per avvio istantaneo).'
-        : 'Read-only scanner across Claude Code, Codex, Kiro, Copilot, and Antigravity (zero prompt retention): real KPIs and charts inside the unified HARNKIT Console (5s overview cache, 200-row DOM cap for fast load).'}</p>
+        ? 'Scanner read-only su Claude Code, Codex, Kiro, Copilot, Antigravity e AxeT (zero ritenzione prompt): filtro singolo progetto, modalità API/Subscription, KPI API-equiv ($/€), Cache Savings e grafici 7d/30d/90d.'
+        : 'Read-only scanner across Claude Code, Codex, Kiro, Copilot, Antigravity, and AxeT (zero prompt retention): per-project filter, API/Subscription mode, API-equiv ($/€), Cache Savings KPIs, and 7d/30d/90d charts.'}</p>
       <img class="hero-img" src="../assets/ui-observability.png" alt="Observability Web UI" />
-      <div class="term"><span class="cmd">harnkit telemetry</span>                 <span class="ok"># riepilogo CLI</span>
-<span class="cmd">harnkit ui --tab observability</span>    <span class="ok"># HARNKIT Console (KPI + grafici 7d/30d/90d)</span></div>`
+      <div class="term"><span class="cmd">harnkit telemetry --project . --days 90 --billing-mode subscription</span>
+<span class="cmd">harnkit ui --tab observability</span>    <span class="ok"># HARNKIT Console (KPI FinOps + Governance &amp; Ops)</span></div>`
   },
   {
-    it: "14. Test Report Automatico & Migrazione AI-KIT",
-    en: "14. Automated Test Report & AI-KIT Migration",
+    it: "14. AI Governance & Ops (6 nuove capability)",
+    en: "14. AI Governance & Ops (6 New Capabilities)",
+    render: (L) => `
+      <div class="kicker">STDLIB-ONLY · CLI &amp; HARNKIT CONSOLE</div>
+      <h1>${L==='it'?'Governance AI completa: Eval, Drift, Audit, Handoff, Guard':'Full AI Governance: Eval, Drift, Audit, Handoff, Guard'}</h1>
+      <p class="lead">${L==='it'
+        ? 'Pannello strutturato in HARNKIT Console con 5 KPI card di stato, tabelle/badge live, Run All Checks e AGENTS.md snellito del 40% (~1901 → ~1142 token).'
+        : 'Structured HARNKIT Console panel with 5 live status KPI cards, tables/badges, Run All Checks, and 40% leaner AGENTS.md (~1901 → ~1142 tokens).'}</p>
+      <div class="grid">
+        <div class="card"><h3>${L==='it'?'Eval &amp; Context/Drift':'Eval &amp; Context/Drift'}</h3><p><code>harnkit eval</code> verifica budget token e direttive; <code>harnkit context --query</code> estrae snippet BM25; <code>--drift --fix</code> corregge path spostati.</p></div>
+        <div class="card"><h3>${L==='it'?'Security, Handoff &amp; Guard':'Security, Handoff &amp; Guard'}</h3><p><code>harnkit skill-audit</code> (SBOM SHA-256), <code>harnkit handoff</code> cross-harness e <code>harnkit guard</code> con audit chain tamper-evident.</p></div>
+      </div>
+      <div class="term"><span class="cmd">harnkit eval --project .</span>              <span class="ok"># 3/3 PASS (~3,875 tok)</span>
+<span class="cmd">harnkit context --project . --drift</span>   <span class="ok"># 0 missing</span>
+<span class="cmd">harnkit skill-audit --project .</span>       <span class="ok"># 0 high, 0 medium</span>
+<span class="cmd">harnkit guard verify</span>                  <span class="ok"># SHA-256 CHAIN INTACT</span></div>`
+  },
+  {
+    it: "15. Test Report Automatico & Migrazione AI-KIT",
+    en: "15. Automated Test Report & AI-KIT Migration",
     render: (L) => `
       <div class="kicker">scripts/test_report.py · harnkit update</div>
       <h1>${L==='it'?'Verifica continua e upgrade sicuro da AI-KIT':'Continuous Verification &amp; Safe AI-KIT Upgrade'}</h1>
       <div class="grid">
-        <div class="card"><h3>Report Automatico (43/43 PASS · 72% cov)</h3><p>Esegue <code>ruff</code> (<code>E9,F,B,S</code>), <code>pyright</code> (0 errori), <code>verify_ai_kit.py</code>, <code>ltm selftest</code>, <code>MCP selftest</code> e 43 test E2E/unit salvando <code>.harnkit/ltm/reports/test-report-latest.md</code>.</p></div>
+        <div class="card"><h3>${L==='it'?'Verifica &amp; Coverage (94% nuovi moduli)':'Verification &amp; Coverage (94% new modules)'}</h3><p><code>verify_ai_kit.py</code>, <code>MCP selftest</code>, test E2E via CLI <code>ai_kit.py</code> e test API UI in <code>tests/test_ai_capabilities.py</code> (10/10 PASS).</p></div>
         <div class="card"><h3>Upgrade &amp; Migrazione .harnkit/</h3><p><code>harnkit update --all</code> aggiorna skill e migra tutti i workspace in <code>.harnkit/</code> (zero duplicati legacy, server unico <code>harnkit_ui.py</code>).</p></div>
       </div>
-      <div class="term"><span class="cmd">python scripts/test_report.py</span>
-<span class="ok"># Overall Verdict: PASS (43/43 PASS) -&gt; .harnkit/ltm/reports/test-report-latest.md</span></div>`
+      <div class="term"><span class="cmd">python scripts/verify_ai_kit.py</span>
+<span class="ok">[OK] syntax=pass resource_parity=pass zip_files=42 zip_parity=pass setup_e2e=pass</span></div>`
   }
 ];
 

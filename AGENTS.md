@@ -15,17 +15,19 @@ Shared repo-specific rules for any AI coding agent working on HARNKIT itself.
    - `README.md` / `INSTALL.md` — Overview and installation guide
 
 <!-- AI-KIT:START -->
+> **Precedence**: Project rules outside this block and `.harnkit/overrides.md` always take precedence over HARNKIT default directives below.
+
 ## HARNKIT Operational Directives (Mandatory — Enterprise Standard)
 
-- **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive/irreversible actions or read-only analysis requests).
-- **External backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason "<reason>"` (stored in `~/.ai-kit-backups/<project>/` if `global` or `.harnkit/backup/` if `local` in `.harnkit/config.json`; Web UI search/purge: `python .harnkit/scripts/backup_web.py`).
-- **Never use inline scripts — Engineered scripts in `tmp/`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `tmp/` (gitignored), parameterized and documented (`--help` / `Get-Help`).
-- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification.
-- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform daily NDJSON logs (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, Datadog/Vector-ready, never logging secrets or PII); inspect/purge via `harnkit observability`.
-- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py --pii`, no `shell=True`, CSRF/Origin/Host/Content-Type validation and `127.0.0.1` binding for local Web UIs, parameterized queries, fail-closed security defaults).
-- **Enterprise Engineering Gates (Mandatory)**: add/update automated tests for every behavior change or bug fix; pin and audit project dependencies (lockfile + CVE/license check before adding packages); use atomic writes, explicit timeouts, bounded retries with backoff, and file locking for concurrent shared state; enforce `harnkit ci-check` in CI (local Git hooks are convenience only and bypassable via `--no-verify`).
-- **Update check on first chat turn / session start**: on the first turn of any chat (and on `SESSION START`), run `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\.agents\skills\harnkit\scripts\self_update.py`); if `update_available` (global vs online) or `workspace.status` starts with `outdated` (local workspace vs global), report current vs available versions and ask the user if they want to run `harnkit update`.
-- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\.agents\skills\harnkit\scripts\ai_kit.py`).
+- **Always fix verified issues** directly (ask only for destructive/irreversible actions or read-only analysis).
+- **Backup before edits**: run `python .harnkit/scripts/backup.py --reason "<reason>" --files <p1> <p2>` (omit `--files` only for broad refactors; Web UI: `backup_web.py`).
+- **Never use inline scripts**: no `python -c`/complex one-liners; put parameterized documented scripts (`--help`/`Get-Help`) in `tmp/`.
+- **No commit/push/release/bump** without explicit user authorization after cross-OS verification.
+- **Observability**: scripts in `.harnkit/scripts/` MUST use `ai_kit_log.py` (`run_logged`) for daily NDJSON logs (`~/.ai-kit-logs/`, no secrets/PII; `harnkit observability`).
+- **Secure by Design**: least privilege, input/path-traversal validation, zero secrets/PII (`secret_guard.py --pii`), no `shell=True`, CSRF/Origin/Host/Content-Type + `127.0.0.1` for local Web UIs, parameterized queries, fail-closed defaults.
+- **Enterprise Gates**: tests for every change/fix; pin & audit deps (lockfile + CVE/license); atomic writes, explicit timeouts, bounded retries/backoff, file locking; run `harnkit ci-check` in CI.
+- **Update check (1st turn / start)**: `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Win: `$env:USERPROFILE\.agents\skills\harnkit\scripts\self_update.py`); if outdated, report versions and offer `harnkit update`.
+- **CLI `/harnkit <cmd>`** (alias `/ai-kit`): run `~/.agents/skills/harnkit/scripts/ai_kit.py <cmd>` (details: `harnkit help`).
 
 
 ## LTM Memory & Team Documentation (Mandatory Driver)
@@ -33,26 +35,18 @@ Shared repo-specific rules for any AI coding agent working on HARNKIT itself.
 - **Personal local memory**: `.harnkit/ltm/` (CLI `python .harnkit/ltm/bin/ltm.py`, Web UI `python .harnkit/ltm/bin/ltm_web.py`, see `.harnkit/docs/ltm-operations.md`).
 - **Shared team docs**: `docs/` with fixed structured schema (see `docs/README.md`).
 
-### Session Start Workflow ("SESSION START" / "INIZIO SESSIONE")
-When the user says `"SESSION START"` or `"INIZIO SESSIONE"`, run directly:
-1. Check HARNKIT version (12h TTL): `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\.agents\skills\harnkit\scripts\self_update.py`); if `update_available` or `workspace_outdated`, inform the user and offer update.
-2. Read `.harnkit/ltm/runtime/last-recall.md` and `.harnkit/ltm/runtime/active-context.json`, or run `python .harnkit/ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.
-3. Read `docs/README.md` and relevant `docs/` files.
-4. Activate operational directives (`always fix`, `.harnkit/scripts/backup.py`, `tmp/` scripts, Caveman Mode) and summarize active context, open threads, and next steps. **Mandatory output in caveman `full` (no prose).**
+### Session Start ("SESSION START" / "INIZIO SESSIONE")
+1. Run update check above.
+2. Read `.harnkit/ltm/runtime/last-recall.md` & `active-context.json` (or `ltm.py health/sessions`).
+3. Read `docs/README.md` + relevant `docs/`.
+4. Activate rules (`always fix`, backup, `tmp/`, Caveman) & summarize context/next steps. Output in caveman `full`.
 
-### Session End Workflow ("SESSION END" / "FINE SESSIONE")
-When the user says `"SESSION END"` or `"FINE SESSIONE"`, run directly:
-1. Read relevant `docs/` files (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).
-2. Auto-save `[LOCAL]` session checkpoint (`ltm.py checkpoint`) and regenerate runtime (`ltm.py regenerate`).
-3. Present a single `[SHARED]` summary of learnings/ADRs for one-shot confirmation (including whether to `git commit/push` `docs/` after editing); on confirmation, update `docs/` using existing templates and run `harnkit doc-merge` if sections overlap.
-4. Review `tmp/` scripts: promote useful ones to project `scripts/` with docs, otherwise remove them.
-5. Check backups older than 7 days (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) and **always ask the user** whether to `--prune` or keep them.
+### Session End ("SESSION END" / "FINE SESSIONE")
+1. Read relevant `docs/` (`decisions`, `lessons`, `architecture`, `runbook`).
+2. Save `[LOCAL]` checkpoint (`ltm.py checkpoint` + `ltm.py regenerate`).
+3. Confirm `[SHARED]` summary (incl. optional `git commit/push` of `docs/`); update templates + `harnkit doc-merge` if overlapping.
+4. Review `tmp/` (promote or delete); check old backups (`backup.py --check-old --retention-days 7`) and **ask** before `--prune`.
 
-## Token Efficiency & Caveman Mode (ALWAYS ACTIVE — level `full`)
-
-EVERY user-facing reply (including `SESSION START` / `SESSION END`) MUST start with `🦴` and be ultra-concise in caveman **full**:
-- **Mandatory prefix (`🦴`)**: start EVERY user-facing reply with `🦴` to confirm Caveman active (do NOT prepend `🦴` or prose to tool-only turns / XML tool calls).
-- **Style `full`**: Drop articles, filler, pleasantries, hedging. Fragments OK, short synonyms. NO prose.
-- **Keep exact**: technical terms, paths, symbols, errors, code blocks. Normal format for code/commits/PRs.
-- **Deactivate**: only on explicit request (`"stop caveman"` / `"normal mode"`).
+## Caveman Mode (ALWAYS ACTIVE — `full`)
+Start EVERY user-facing reply with `🦴` (not tool-only turns). Drop articles, filler, pleasantries, hedging. Fragments OK. NO prose. Keep exact terms/paths/symbols/code. Deactivate: `"stop caveman"` / `"normal mode"`.
 <!-- AI-KIT:END -->

@@ -771,6 +771,8 @@ def _print_status_summary(payload: dict[str, Any]) -> None:
     pruned = payload.get("pruned_projects") or []
     if pruned:
         print(f"\nPruned missing projects from registry: {len(pruned)}")
+        for p in pruned:
+            print(f"  - {p}")
 
 
 def _print_update_summary(payload: dict[str, Any]) -> None:
@@ -801,6 +803,8 @@ def _print_update_summary(payload: dict[str, Any]) -> None:
     pruned = payload.get("pruned_projects") or []
     if pruned:
         print(f"\nPruned missing projects: {len(pruned)}")
+        for p in pruned:
+            print(f"  - {p}")
 
 
 def main() -> int:

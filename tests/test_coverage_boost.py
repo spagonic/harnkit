@@ -1,6 +1,7 @@
 """Targeted unit & integration tests boosting real coverage on core HARNKIT modules."""
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import io
 import json
@@ -20,6 +21,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = ROOT / "harnkit" / "resources"
 SCRIPTS = ROOT / "harnkit" / "scripts"
+_TEST_STATE_DIR = tempfile.TemporaryDirectory(prefix="hk-cov-state-")
+atexit.register(_TEST_STATE_DIR.cleanup)
+os.environ.setdefault("AI_KIT_LOG_DIR", _TEST_STATE_DIR.name)
+os.environ.setdefault("HARNKIT_PROJECTS_FILE", str(Path(_TEST_STATE_DIR.name) / "harnkit-projects.json"))
 
 
 def _load(name: str, path: Path):

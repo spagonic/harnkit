@@ -20,6 +20,17 @@ from typing import Any
 MAX_LINE_BYTES = 8 * 1024 * 1024
 DEFAULT_DAYS = 30
 KNOWN_SKILLS = ("harnkit", "ai-kit", "caveman", "team-memory-mcp", "team-memory")
+DEFAULT_EUR_RATE = 0.92
+
+# Estimated blended USD rates per 1M tokens (override with --pricing-file or .harnkit/pricing.json)
+DEFAULT_PRICING_USD: dict[str, dict[str, float]] = {
+    "claude": {"input": 3.00, "output": 15.00, "cache_read": 0.30, "cache_write": 3.75},
+    "codex": {"input": 2.50, "output": 10.00, "cache_read": 1.25, "cache_write": 0.00},
+    "copilot": {"input": 2.50, "output": 10.00, "cache_read": 0.625, "cache_write": 0.00},
+    "antigravity": {"input": 1.25, "output": 5.00, "cache_read": 0.3125, "cache_write": 0.00},
+    "axet": {"input": 3.00, "output": 15.00, "cache_read": 0.30, "cache_write": 3.75},
+    "kiro": {"input": 0.00, "output": 0.00, "cache_read": 0.00, "cache_write": 0.00},
+}
 
 
 def _safe_int(val: Any) -> int:
@@ -27,6 +38,143 @@ def _safe_int(val: Any) -> int:
         return int(val or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _norm_path_token(raw: str) -> str:
+    return raw.replace("\\", "/").strip().rstrip("/").lower()
+
+
+def _claude_slug(path_str: str) -> str:
+    out = []
+    for ch in path_str.replace("\\", "/").lower():
+        if ch.isalnum():
+            out.append(ch)
+        else:
+            out.append("-")
+    return "".join(out).strip("-")
+
+
+def _build_project_matchers(project: Path | str | None) -> list[str]:
+    if not project:
+        return []
+    raw = str(project).strip()
+    if not raw:
+        return []
+    p = Path(raw)
+    try:
+        resolved = str(p.resolve())
+    except OSError:
+        resolved = raw
+    tokens = {
+        _norm_path_token(resolved),
+        _norm_path_token(raw),
+        _claude_slug(resolved),
+    }
+    return sorted(t for t in tokens if len(t) >= 2)
+
+
+def _file_matches_project(path: Path, matchers: list[str], extra_text: str = "") -> bool:
+    if not matchers:
+        return True
+    haystacks = [_norm_path_token(str(path)), _claude_slug(str(path))]
+    if extra_text:
+        haystacks.append(_norm_path_token(extra_text))
+    for h in haystacks:
+        for m in matchers:
+            if m in h:
+                return True
+    # Peek at head of file (bounded read) for cwd/workspace metadata
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(256 * 1024).decode("utf-8", errors="replace").lower()
+    except OSError:
+        return False
+    head_norm = head.replace("\\\\", "/").replace("\\", "/")
+    for m in matchers:
+        if m in head_norm or m in head:
+            return True
+    return False
+
+
+def load_pricing(pricing_file: Path | None = None, project: Path | None = None) -> tuple[dict[str, dict[str, float]], dict[str, Any]]:
+    table = {k: dict(v) for k, v in DEFAULT_PRICING_USD.items()}
+    meta: dict[str, Any] = {"billing_mode": "api", "monthly_fee_usd": None, "monthly_token_quota": None}
+    candidates: list[Path] = []
+    if pricing_file is not None:
+        candidates.append(pricing_file)
+    elif project is not None:
+        candidates.append(project / ".harnkit" / "pricing.json")
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        try:
+            raw = json.loads(cand.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(raw, dict):
+            raw_meta = raw.get("_meta") if isinstance(raw.get("_meta"), dict) else {}
+            bm = str(raw_meta.get("billing_mode") or raw.get("billing_mode") or "").strip().lower()
+            if bm in ("api", "subscription", "hybrid"):
+                meta["billing_mode"] = bm
+            for mkey in ("monthly_fee_usd", "monthly_token_quota"):
+                mval = raw_meta.get(mkey, raw.get(mkey))
+                if mval is not None:
+                    try:
+                        meta[mkey] = max(0.0, float(mval))
+                    except (TypeError, ValueError):
+                        pass
+            for prov, rates in raw.items():
+                if prov.startswith("_") or prov in ("billing_mode", "monthly_fee_usd", "monthly_token_quota"):
+                    continue
+                if not isinstance(rates, dict):
+                    continue
+                base = table.get(prov.lower(), {"input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0})
+                for key in ("input", "output", "cache_read", "cache_write"):
+                    if key in rates:
+                        try:
+                            base[key] = max(0.0, float(rates[key]))
+                        except (TypeError, ValueError):
+                            pass
+                table[prov.lower()] = base
+        break
+    return table, meta
+
+
+def _load_budget_from_policy(project: Path | None) -> tuple[float | None, int | None]:
+    if project is None:
+        return None, None
+    pol = project / ".harnkit" / "policy.json"
+    if not pol.is_file():
+        return None, None
+    try:
+        data = json.loads(pol.read_text(encoding="utf-8"))
+        tel = data.get("telemetry", {}) if isinstance(data, dict) else {}
+        if not isinstance(tel, dict):
+            return None, None
+        b_usd = max(0.0, float(tel["budget_usd"])) if tel.get("budget_usd") is not None else None
+        b_tok = max(0, int(tel["budget_tokens"])) if tel.get("budget_tokens") is not None else None
+        return b_usd, b_tok
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None, None
+
+
+def _compute_provider_cost(stats: dict[str, Any], rates: dict[str, float]) -> dict[str, float]:
+    in_tok = _safe_int(stats.get("input_tokens"))
+    cache_read = _safe_int(stats.get("cache_read_tokens"))
+    cache_write = _safe_int(stats.get("cache_creation_tokens"))
+    out_tok = _safe_int(stats.get("output_tokens"))
+    fresh_in = max(0, in_tok - cache_read)
+
+    cost_in = (fresh_in / 1_000_000.0) * rates.get("input", 0.0)
+    cost_cr = (cache_read / 1_000_000.0) * rates.get("cache_read", 0.0)
+    cost_cw = (cache_write / 1_000_000.0) * rates.get("cache_write", 0.0)
+    cost_out = (out_tok / 1_000_000.0) * rates.get("output", 0.0)
+    total_usd = cost_in + cost_cr + cost_cw + cost_out
+    savings_usd = (cache_read / 1_000_000.0) * max(0.0, rates.get("input", 0.0) - rates.get("cache_read", 0.0))
+    return {
+        "estimated_cost_usd": round(total_usd, 4),
+        "cache_savings_usd": round(savings_usd, 4),
+    }
 
 
 def _iter_jsonl(path: Path, cutoff_ts: float):
@@ -62,7 +210,7 @@ def _detect_skill_hits(blob: str) -> list[str]:
     return hits
 
 
-def _scan_claude(home: Path, cutoff_ts: float) -> dict[str, Any]:
+def _scan_claude(home: Path, cutoff_ts: float, matchers: list[str] | None = None) -> dict[str, Any]:
     root = home / ".claude" / "projects"
     stats = {"provider": "claude", "sessions": 0, "tool_calls": 0, "errors": 0,
              "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
@@ -74,6 +222,8 @@ def _scan_claude(home: Path, cutoff_ts: float) -> dict[str, Any]:
             if jf.stat().st_mtime < cutoff_ts:
                 continue
         except OSError:
+            continue
+        if matchers and not _file_matches_project(jf, matchers):
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
@@ -101,7 +251,7 @@ def _scan_claude(home: Path, cutoff_ts: float) -> dict[str, Any]:
     return stats
 
 
-def _scan_codex(home: Path, cutoff_ts: float) -> dict[str, Any]:
+def _scan_codex(home: Path, cutoff_ts: float, matchers: list[str] | None = None) -> dict[str, Any]:
     root = home / ".codex" / "sessions"
     stats = {"provider": "codex", "sessions": 0, "tool_calls": 0, "errors": 0,
              "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
@@ -113,6 +263,8 @@ def _scan_codex(home: Path, cutoff_ts: float) -> dict[str, Any]:
             if jf.stat().st_mtime < cutoff_ts:
                 continue
         except OSError:
+            continue
+        if matchers and not _file_matches_project(jf, matchers):
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
@@ -135,7 +287,7 @@ def _scan_codex(home: Path, cutoff_ts: float) -> dict[str, Any]:
     return stats
 
 
-def _scan_kiro(home: Path, cutoff_ts: float) -> dict[str, Any]:
+def _scan_kiro(home: Path, cutoff_ts: float, matchers: list[str] | None = None) -> dict[str, Any]:
     root = home / ".kiro" / "sessions"
     stats = {"provider": "kiro", "sessions": 0, "tool_calls": 0, "errors": 0,
              "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
@@ -147,6 +299,8 @@ def _scan_kiro(home: Path, cutoff_ts: float) -> dict[str, Any]:
             if jf.stat().st_mtime < cutoff_ts:
                 continue
         except OSError:
+            continue
+        if matchers and not _file_matches_project(jf, matchers):
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
@@ -160,7 +314,7 @@ def _scan_kiro(home: Path, cutoff_ts: float) -> dict[str, Any]:
     return stats
 
 
-def _scan_copilot(home: Path, cutoff_ts: float) -> dict[str, Any]:
+def _scan_copilot(home: Path, cutoff_ts: float, matchers: list[str] | None = None) -> dict[str, Any]:
     root = home / ".copilot" / "session-state"
     stats = {"provider": "copilot", "sessions": 0, "tool_calls": 0, "errors": 0,
              "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
@@ -172,6 +326,15 @@ def _scan_copilot(home: Path, cutoff_ts: float) -> dict[str, Any]:
             if jf.stat().st_mtime < cutoff_ts:
                 continue
         except OSError:
+            continue
+        extra = ""
+        ws_file = jf.parent / "workspace.yaml"
+        if matchers and ws_file.is_file():
+            try:
+                extra = ws_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                extra = ""
+        if matchers and not _file_matches_project(jf, matchers, extra_text=extra):
             continue
         stats["sessions"] += 1
         for rec in _iter_jsonl(jf, cutoff_ts):
@@ -195,7 +358,7 @@ def _scan_copilot(home: Path, cutoff_ts: float) -> dict[str, Any]:
     return stats
 
 
-def _scan_antigravity(home: Path, cutoff_ts: float) -> dict[str, Any]:
+def _scan_antigravity(home: Path, cutoff_ts: float, matchers: list[str] | None = None) -> dict[str, Any]:
     stats = {"provider": "antigravity", "sessions": 0, "tool_calls": 0, "errors": 0,
              "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
              "skills": {}}
@@ -214,6 +377,8 @@ def _scan_antigravity(home: Path, cutoff_ts: float) -> dict[str, Any]:
                 if not tf.is_file() or tf.stat().st_mtime < cutoff_ts:
                     continue
             except OSError:
+                continue
+            if matchers and not _file_matches_project(tf, matchers):
                 continue
             stats["sessions"] += 1
             for rec in _iter_jsonl(tf, cutoff_ts):
@@ -234,7 +399,7 @@ def _scan_antigravity(home: Path, cutoff_ts: float) -> dict[str, Any]:
     return stats
 
 
-def _scan_axet(home: Path, cutoff_ts: float) -> dict[str, Any]:
+def _scan_axet(home: Path, cutoff_ts: float, matchers: list[str] | None = None) -> dict[str, Any]:
     stats = {"provider": "axet", "sessions": 0, "tool_calls": 0, "errors": 0,
              "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
              "skills": {}}
@@ -258,6 +423,8 @@ def _scan_axet(home: Path, cutoff_ts: float) -> dict[str, Any]:
             seen_tasks.add(ui_file)
             try:
                 if ui_file.stat().st_mtime < cutoff_ts:
+                    continue
+                if matchers and not _file_matches_project(ui_file, matchers):
                     continue
                 msgs = json.loads(ui_file.read_text(encoding="utf-8"))
             except Exception:
@@ -308,18 +475,43 @@ def _scan_axet(home: Path, cutoff_ts: float) -> dict[str, Any]:
     return stats
 
 
-def collect_telemetry(home_dir: Path | None = None, days: int = DEFAULT_DAYS) -> dict[str, Any]:
-    """Collect real aggregate metrics from local AI harness transcripts."""
+def collect_telemetry(
+    home_dir: Path | None = None,
+    days: int = DEFAULT_DAYS,
+    project: Path | str | None = None,
+    pricing_file: Path | None = None,
+    eur_rate: float = DEFAULT_EUR_RATE,
+    budget_usd: float | None = None,
+    budget_tokens: int | None = None,
+    billing_mode: str | None = None,
+) -> dict[str, Any]:
+    """Collect real aggregate metrics and FinOps/subscription telemetry from local AI transcripts."""
     home = (home_dir or Path.home()).expanduser().resolve()
-    cutoff_ts = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=max(1, days))).timestamp()
+    proj_path = Path(project).expanduser().resolve() if project else None
+    matchers = _build_project_matchers(proj_path) if proj_path else []
+    pricing, meta = load_pricing(pricing_file=pricing_file, project=proj_path)
+    effective_mode = (billing_mode or meta.get("billing_mode") or "api").lower()
+    if effective_mode not in ("api", "subscription", "hybrid"):
+        effective_mode = "api"
+    pol_usd, pol_tok = _load_budget_from_policy(proj_path)
+    effective_budget = budget_usd if budget_usd is not None else pol_usd
+    effective_budget_tokens = budget_tokens if budget_tokens is not None else (
+        pol_tok if pol_tok is not None else (int(meta["monthly_token_quota"]) if meta.get("monthly_token_quota") else None)
+    )
+    monthly_fee_usd = meta.get("monthly_fee_usd")
+    eff_days = max(1, int(days))
+    eff_eur_rate = float(eur_rate) if (eur_rate is not None and float(eur_rate) > 0) else DEFAULT_EUR_RATE
+    cutoff_ts = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=eff_days)).timestamp()
     providers = [
-        _scan_claude(home, cutoff_ts),
-        _scan_codex(home, cutoff_ts),
-        _scan_kiro(home, cutoff_ts),
-        _scan_copilot(home, cutoff_ts),
-        _scan_antigravity(home, cutoff_ts),
-        _scan_axet(home, cutoff_ts),
+        _scan_claude(home, cutoff_ts, matchers),
+        _scan_codex(home, cutoff_ts, matchers),
+        _scan_kiro(home, cutoff_ts, matchers),
+        _scan_copilot(home, cutoff_ts, matchers),
+        _scan_antigravity(home, cutoff_ts, matchers),
+        _scan_axet(home, cutoff_ts, matchers),
     ]
+    total_cost_usd = 0.0
+    total_savings_usd = 0.0
     for p in providers:
         in_tok = p["input_tokens"]
         c_tok = p["cache_read_tokens"]
@@ -329,22 +521,79 @@ def collect_telemetry(home_dir: Path | None = None, days: int = DEFAULT_DAYS) ->
             or p["output_tokens"] > 0
         )
         p["cache_hit_pct"] = round((c_tok / in_tok) * 100, 1) if in_tok > 0 else None
+        cost_info = _compute_provider_cost(p, pricing.get(p["provider"], {}))
+        p["estimated_cost_usd"] = cost_info["estimated_cost_usd"]
+        p["estimated_cost_eur"] = round(cost_info["estimated_cost_usd"] * eff_eur_rate, 4)
+        p["cache_savings_usd"] = cost_info["cache_savings_usd"]
+        total_cost_usd += cost_info["estimated_cost_usd"]
+        total_savings_usd += cost_info["cache_savings_usd"]
+
+    total_cost_usd = round(total_cost_usd, 4)
+    total_cost_eur = round(total_cost_usd * eff_eur_rate, 4)
+    total_savings_usd = round(total_savings_usd, 4)
+
+    budget_status: str | None = None
+    budget_pct: float | None = None
+    if effective_budget is not None and effective_budget > 0:
+        budget_pct = round((total_cost_usd / effective_budget) * 100.0, 1)
+        if total_cost_usd >= effective_budget:
+            budget_status = "exceeded"
+        elif total_cost_usd >= effective_budget * 0.8:
+            budget_status = "warning"
+        else:
+            budget_status = "ok"
 
     total_in = sum(p["input_tokens"] for p in providers)
+    total_out = sum(p["output_tokens"] for p in providers)
     total_cache = sum(p["cache_read_tokens"] for p in providers)
+    total_fresh = max(0, total_in - total_cache)
+    total_sessions = sum(p["sessions"] for p in providers)
+    total_calls = sum(p["tool_calls"] for p in providers)
+    total_billable_tokens = total_fresh + total_out
     cache_hit_pct = round((total_cache / total_in) * 100, 1) if total_in > 0 else 0.0
     token_providers = [p["provider"] for p in providers if p["input_tokens"] > 0 or p["output_tokens"] > 0]
+
+    token_budget_status: str | None = None
+    token_budget_pct: float | None = None
+    if effective_budget_tokens is not None and effective_budget_tokens > 0:
+        token_budget_pct = round((total_billable_tokens / effective_budget_tokens) * 100.0, 1)
+        if total_billable_tokens >= effective_budget_tokens:
+            token_budget_status = "exceeded"
+        elif total_billable_tokens >= effective_budget_tokens * 0.8:
+            token_budget_status = "warning"
+        else:
+            token_budget_status = "ok"
+
+    roi_multiple: float | None = None
+    if monthly_fee_usd and monthly_fee_usd > 0:
+        roi_multiple = round(total_cost_usd / monthly_fee_usd, 2)
+
     totals = {
-        "sessions": sum(p["sessions"] for p in providers),
-        "tool_calls": sum(p["tool_calls"] for p in providers),
+        "sessions": total_sessions,
+        "tool_calls": total_calls,
         "errors": sum(p["errors"] for p in providers),
         "input_tokens": total_in,
-        "fresh_input_tokens": max(0, total_in - total_cache),
-        "output_tokens": sum(p["output_tokens"] for p in providers),
+        "fresh_input_tokens": total_fresh,
+        "output_tokens": total_out,
+        "billable_tokens": total_billable_tokens,
+        "tokens_per_session": int(round(total_in / total_sessions)) if total_sessions > 0 else 0,
+        "tokens_per_call": int(round(total_in / total_calls)) if total_calls > 0 else 0,
         "cache_read_tokens": total_cache,
         "cache_hit_pct": cache_hit_pct,
         "cache_creation_tokens": sum(p["cache_creation_tokens"] for p in providers),
         "token_providers": token_providers,
+        "estimated_cost_usd": total_cost_usd,
+        "api_equiv_usd": total_cost_usd,
+        "estimated_cost_eur": total_cost_eur,
+        "cache_savings_usd": total_savings_usd,
+        "budget_usd": effective_budget,
+        "budget_pct": budget_pct,
+        "budget_status": budget_status,
+        "budget_tokens": effective_budget_tokens,
+        "token_budget_pct": token_budget_pct,
+        "token_budget_status": token_budget_status,
+        "monthly_fee_usd": monthly_fee_usd,
+        "roi_multiple": roi_multiple,
     }
     skill_totals: dict[str, int] = {}
     for p in providers:
@@ -352,8 +601,12 @@ def collect_telemetry(home_dir: Path | None = None, days: int = DEFAULT_DAYS) ->
             skill_totals[sk] = skill_totals.get(sk, 0) + cnt
     return {
         "ok": True,
-        "window_days": days,
+        "window_days": eff_days,
         "home": str(home),
+        "project_filter": str(proj_path) if proj_path else None,
+        "billing_mode": effective_mode,
+        "eur_rate": eff_eur_rate,
+        "pricing_note": "Estimated blended USD rates per 1M tokens; override via --pricing-file or .harnkit/pricing.json",
         "totals": totals,
         "skills": skill_totals,
         "providers": providers,
@@ -395,39 +648,79 @@ def _ansi_colors() -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="AI-KIT Real Transcript Telemetry (read-only)")
+    parser = argparse.ArgumentParser(description="AI-KIT Real Transcript Telemetry & FinOps (read-only)")
     parser.add_argument("--home", default="", help="Override user home directory")
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS, help="Rolling window in days (default: 30)")
+    parser.add_argument("--project", default="", help="Filter transcripts matching this project path")
+    parser.add_argument("--pricing-file", default="", help="JSON file overriding per-provider USD/1M token rates")
+    parser.add_argument("--eur-rate", type=float, default=DEFAULT_EUR_RATE, help="USD to EUR conversion rate")
+    parser.add_argument("--budget-usd", type=float, default=None, help="Optional budget threshold in USD")
+    parser.add_argument("--budget-tokens", type=int, default=None, help="Optional fresh+output token quota threshold")
+    parser.add_argument("--billing-mode", choices=("api", "subscription", "hybrid"), default=None, help="Display mode (api|subscription|hybrid)")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args(argv)
 
     home = Path(args.home) if args.home else None
-    data = collect_telemetry(home_dir=home, days=args.days)
+    project = Path(args.project) if args.project else None
+    pricing_file = Path(args.pricing_file) if args.pricing_file else None
+    data = collect_telemetry(
+        home_dir=home,
+        days=args.days,
+        project=project,
+        pricing_file=pricing_file,
+        eur_rate=args.eur_rate,
+        budget_usd=args.budget_usd,
+        budget_tokens=args.budget_tokens,
+        billing_mode=args.billing_mode,
+    )
     for _s in (sys.stdout, sys.stderr):
         _reconf = getattr(_s, "reconfigure", None)
         if callable(_reconf):
             _reconf(encoding="utf-8", errors="replace")
+    over_budget = (
+        data["totals"].get("budget_status") == "exceeded"
+        or data["totals"].get("token_budget_status") == "exceeded"
+    )
     if args.json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
-        return 0
+        return 1 if over_budget else 0
 
     c = _ansi_colors()
     t = data["totals"]
     err_col = c["red"] if t["errors"] else c["green"]
     hit = t.get("cache_hit_pct")
     hit_col = c["green"] if (hit is not None and hit >= 80) else (c["yellow"] if hit else c["dim"])
+    scope = f" | project={data['project_filter']}" if data.get("project_filter") else ""
+    mode = data.get("billing_mode") or "api"
+    cost_label = "API-equiv" if mode in ("subscription", "hybrid") else "Est Cost "
+    roi_s = f"  |  Sub ROI: {t['roi_multiple']}x" if t.get("roi_multiple") is not None else ""
+    budget_line = ""
+    if t.get("budget_usd") is not None:
+        b_st = t.get("budget_status") or "ok"
+        b_col = c["red"] if b_st == "exceeded" else (c["yellow"] if b_st == "warning" else c["green"])
+        budget_line += f"  Budget$ : {b_col}{b_st.upper()}{c['reset']} (${t['estimated_cost_usd']:.2f} / ${t['budget_usd']:.2f}, {t.get('budget_pct')}%)\n"
+    if t.get("budget_tokens") is not None:
+        tb_st = t.get("token_budget_status") or "ok"
+        tb_col = c["red"] if tb_st == "exceeded" else (c["yellow"] if tb_st == "warning" else c["green"])
+        budget_line += f"  QuotaTok: {tb_col}{tb_st.upper()}{c['reset']} ({_fmt_tok(t['billable_tokens'])} / {_fmt_tok(t['budget_tokens'])}, {t.get('token_budget_pct')}%)\n"
 
     print(
-        f"{c['bold']}{c['cyan']}HARNKIT Telemetry{c['reset']} {c['dim']}({data['window_days']}d window){c['reset']}\n"
+        f"{c['bold']}{c['cyan']}HARNKIT Telemetry{c['reset']} {c['dim']}({data['window_days']}d window | mode={mode}{scope}){c['reset']}\n"
         f"  Sessions: {c['bold']}{t['sessions']}{c['reset']}  |  "
         f"Tool calls: {c['bold']}{t['tool_calls']}{c['reset']}  |  "
         f"Errors: {err_col}{t['errors']}{c['reset']}\n"
         f"  Tokens  : in={c['bold']}{_fmt_tok(t['input_tokens'])}{c['reset']}  "
+        f"fresh={_fmt_tok(t['fresh_input_tokens'])}  "
         f"out={c['bold']}{_fmt_tok(t['output_tokens'])}{c['reset']}  "
         f"cache={hit_col}{_fmt_tok(t['cache_read_tokens'])} ({hit}% hit){c['reset']}\n"
+        f"  Efficiency: {_fmt_tok(t['tokens_per_session'])} tok/sess  |  {_fmt_tok(t['tokens_per_call'])} tok/call  |  "
+        f"billable={_fmt_tok(t['billable_tokens'])}\n"
+        f"  {cost_label}: ${t['estimated_cost_usd']:.2f} (€{t['estimated_cost_eur']:.2f})  |  "
+        f"Cache savings: {c['green']}${t['cache_savings_usd']:.2f}{c['reset']}{roi_s}\n"
+        f"{budget_line}"
     )
-    print(f"  {c['dim']}{'Harness':<13} {'Sess':>4} {'Calls':>6} {'In':>8} {'Out':>8} {'Cache':>8} {'Hit':>7}  Top Skills{c['reset']}")
-    print(f"  {c['dim']}{'-' * 76}{c['reset']}")
+    print(f"  {c['dim']}{'Harness':<13} {'Sess':>4} {'Calls':>6} {'In':>8} {'Out':>8} {'Cache':>8} {'Hit':>7} {'EstUSD':>8}  Top Skills{c['reset']}")
+    print(f"  {c['dim']}{'-' * 85}{c['reset']}")
     for p in data["providers"]:
         if p["sessions"] > 0 or p["tool_calls"] > 0:
             sk_items = sorted(p["skills"].items(), key=lambda kv: -kv[1])[:4]
@@ -436,23 +729,24 @@ def main(argv: list[str] | None = None) -> int:
                 p_hit = p.get("cache_hit_pct")
                 hit_s = f"{p_hit:.1f}%" if p_hit is not None else "-"
                 p_col = c["green"] if (p_hit is not None and p_hit >= 80) else (c["yellow"] if p_hit else c["dim"])
+                cost_s = f"${p['estimated_cost_usd']:.2f}"
                 print(
                     f"  {c['cyan']}{p['provider']:<13}{c['reset']} "
                     f"{p['sessions']:>4} {p['tool_calls']:>6} "
                     f"{_fmt_tok(p['input_tokens']):>8} {_fmt_tok(p['output_tokens']):>8} "
-                    f"{_fmt_tok(p['cache_read_tokens']):>8} {p_col}{hit_s:>7}{c['reset']}  {c['dim']}{sk_str}{c['reset']}"
+                    f"{_fmt_tok(p['cache_read_tokens']):>8} {p_col}{hit_s:>7}{c['reset']} {cost_s:>8}  {c['dim']}{sk_str}{c['reset']}"
                 )
             else:
                 print(
                     f"  {c['cyan']}{p['provider']:<13}{c['reset']} "
                     f"{p['sessions']:>4} {p['tool_calls']:>6} "
-                    f"{'n/a':>8} {'n/a':>8} {'n/a':>8} {'-':>7}  {c['dim']}{sk_str}{c['reset']}"
+                    f"{'n/a':>8} {'n/a':>8} {'n/a':>8} {'-':>7} {'n/a':>8}  {c['dim']}{sk_str}{c['reset']}"
                 )
     if data["skills"]:
         top_sk = sorted(data["skills"].items(), key=lambda kv: -kv[1])
         sk_line = ", ".join(f"{c['magenta']}{k}{c['reset']}={v}" for k, v in top_sk)
         print(f"\n  {c['bold']}Skills:{c['reset']} {sk_line}")
-    return 0
+    return 1 if over_budget else 0
 
 
 if __name__ == "__main__":

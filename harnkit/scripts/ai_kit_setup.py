@@ -30,7 +30,7 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.4.0"
+AI_KIT_VERSION = "1.4.5"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
@@ -998,15 +998,15 @@ def render_ai_kit_block(cfg: dict[str, Any], project: Path | None = None) -> str
             parts.append("")
 
         op_directives: list[tuple[str, str]] = [
-            ("always_fix", "- **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive/irreversible actions or read-only analysis requests)."),
-            ("backup", "- **External backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason \"<reason>\"` (stored in `~/.ai-kit-backups/<project>/` if `global` or `.harnkit/backup/` if `local` in `.harnkit/config.json`; Web UI search/purge: `python .harnkit/scripts/backup_web.py`)."),
-            ("inline_scripts", f"- **Never use inline scripts — Engineered scripts in `{tmp_slash}`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `{tmp_slash}` (gitignored), parameterized and documented (`--help` / `Get-Help`)."),
-            ("no_commit", "- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification."),
-            ("observability", "- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform daily NDJSON logs (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, Datadog/Vector-ready, never logging secrets or PII); inspect/purge via `harnkit observability`."),
-            ("secure_by_design", "- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py --pii`, no `shell=True`, CSRF/Origin/Host/Content-Type validation and `127.0.0.1` binding for local Web UIs, parameterized queries, fail-closed security defaults)."),
-            ("enterprise_gates", "- **Enterprise Engineering Gates (Mandatory)**: add/update automated tests for every behavior change or bug fix; pin and audit project dependencies (lockfile + CVE/license check before adding packages); use atomic writes, explicit timeouts, bounded retries with backoff, and file locking for concurrent shared state; enforce `harnkit ci-check` in CI (local Git hooks are convenience only and bypassable via `--no-verify`)."),
-            ("update_check", "- **Update check on first chat turn / session start**: on the first turn of any chat (and on `SESSION START`), run `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` (global vs online) or `workspace.status` starts with `outdated` (local workspace vs global), report current vs available versions and ask the user if they want to run `harnkit update`."),
-            ("unified_command", "- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`)."),
+            ("always_fix", "- **Always fix verified issues** directly (ask only for destructive/irreversible actions or read-only analysis)."),
+            ("backup", "- **Backup before edits**: run `python .harnkit/scripts/backup.py --reason \"<reason>\" --files <p1> <p2>` (omit `--files` only for broad refactors; Web UI: `backup_web.py`)."),
+            ("inline_scripts", f"- **Never use inline scripts**: no `python -c`/complex one-liners; put parameterized documented scripts (`--help`/`Get-Help`) in `{tmp_slash}`."),
+            ("no_commit", "- **No commit/push/release/bump** without explicit user authorization after cross-OS verification."),
+            ("observability", "- **Observability**: scripts in `.harnkit/scripts/` MUST use `ai_kit_log.py` (`run_logged`) for daily NDJSON logs (`~/.ai-kit-logs/`, no secrets/PII; `harnkit observability`)."),
+            ("secure_by_design", "- **Secure by Design**: least privilege, input/path-traversal validation, zero secrets/PII (`secret_guard.py --pii`), no `shell=True`, CSRF/Origin/Host/Content-Type + `127.0.0.1` for local Web UIs, parameterized queries, fail-closed defaults."),
+            ("enterprise_gates", "- **Enterprise Gates**: tests for every change/fix; pin & audit deps (lockfile + CVE/license); atomic writes, explicit timeouts, bounded retries/backoff, file locking; run `harnkit ci-check` in CI."),
+            ("update_check", "- **Update check (1st turn / start)**: `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Win: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if outdated, report versions and offer `harnkit update`."),
+            ("unified_command", "- **CLI `/harnkit <cmd>`** (alias `/ai-kit`): run `~/.agents/skills/harnkit/scripts/ai_kit.py <cmd>` (details: `harnkit help`)."),
         ]
         active_ops = [line for did, line in op_directives if did not in disabled]
         if active_ops:
@@ -1026,54 +1026,46 @@ def render_ai_kit_block(cfg: dict[str, Any], project: Path | None = None) -> str
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"- **Live Git sharing (MCP)**: `team-memory` on branch `{cfg.get('team_memory_branch', 'main')}`.")
             parts.append("")
-            parts.append("### Session Start Workflow (\"SESSION START\" / \"INIZIO SESSIONE\")")
-            parts.append("When the user says `\"SESSION START\"` or `\"INIZIO SESSIONE\"`, run directly:")
-            init_idx = 1
-            parts.append(f"{init_idx}. Check HARNKIT version (12h TTL): `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` or `workspace_outdated`, inform the user and offer update.")
-            init_idx += 1
+            parts.append("### Session Start (\"SESSION START\" / \"INIZIO SESSIONE\")")
+            ss_steps = ["1. Run update check above."]
+            init_idx = 2
             if cfg.get("enable_ltm", True):
-                parts.append(f"{init_idx}. Read `.harnkit/ltm/runtime/last-recall.md` and `.harnkit/ltm/runtime/active-context.json`, or run `python .harnkit/ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.")
+                ss_steps.append(f"{init_idx}. Read `.harnkit/ltm/runtime/last-recall.md` & `active-context.json` (or `ltm.py health/sessions`).")
                 init_idx += 1
             if cfg.get("enable_enterprise_docs", True):
-                parts.append(f"{init_idx}. Read `docs/README.md` and relevant `docs/` files.")
+                ss_steps.append(f"{init_idx}. Read `docs/README.md` + relevant `docs/`.")
                 init_idx += 1
             if cfg.get("enable_team_mcp", False):
-                parts.append(f"{init_idx}. Pull live shared team updates (`team_recall` on `team-memory-mcp`) and check for doc redundancies/conflicts (`harnkit doc-merge --shared`).")
+                ss_steps.append(f"{init_idx}. Run `team_recall` (`team-memory-mcp`) + `harnkit doc-merge --shared`.")
                 init_idx += 1
-            caveman_note = f" **Mandatory output in caveman `{cfg.get('caveman_level', 'full')}` (no prose).**" if caveman_enabled else ""
-            parts.append(f"{init_idx}. Activate operational directives (`always fix`, `.harnkit/scripts/backup.py`, `{tmp_slash}` scripts, Caveman Mode) and summarize active context, open threads, and next steps.{caveman_note}")
+            caveman_note = f" Output in caveman `{cfg.get('caveman_level', 'full')}`." if caveman_enabled else ""
+            ss_steps.append(f"{init_idx}. Activate rules (`always fix`, backup, `{tmp_slash}`, Caveman) & summarize context/next steps.{caveman_note}")
+            parts.extend(ss_steps)
             parts.append("")
-            parts.append("### Session End Workflow (\"SESSION END\" / \"FINE SESSIONE\")")
-            parts.append("When the user says `\"SESSION END\"` or `\"FINE SESSIONE\"`, run directly:")
-            parts.append("1. Read relevant `docs/` files (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).")
+            parts.append("### Session End (\"SESSION END\" / \"FINE SESSIONE\")")
+            se_steps = ["1. Read relevant `docs/` (`decisions`, `lessons`, `architecture`, `runbook`)."]
             step_idx = 2
             if cfg.get("enable_ltm", True):
-                parts.append(f"{step_idx}. Auto-save `[LOCAL]` session checkpoint (`ltm.py checkpoint`) and regenerate runtime (`ltm.py regenerate`).")
+                se_steps.append(f"{step_idx}. Save `[LOCAL]` checkpoint (`ltm.py checkpoint` + `ltm.py regenerate`).")
                 step_idx += 1
-            parts.append(f"{step_idx}. Present a single `[SHARED]` summary of learnings/ADRs for one-shot confirmation (including whether to `git commit/push` `docs/` after editing); on confirmation, update `docs/` using existing templates and run `harnkit doc-merge` if sections overlap.")
+            se_steps.append(f"{step_idx}. Confirm `[SHARED]` summary (incl. optional `git commit/push` of `docs/`); update templates + `harnkit doc-merge` if overlapping.")
             step_idx += 1
             if cfg.get("enable_team_mcp", False):
-                parts.append(f"{step_idx}. Publish live to Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
+                se_steps.append(f"{step_idx}. Publish via `team-memory-mcp` (`team_record_decision`/`lesson`/`publish_handoff`).")
                 step_idx += 1
-            parts.append(f"{step_idx}. Review `{tmp_slash}` scripts: promote useful ones to project `scripts/` with docs, otherwise remove them.")
-            step_idx += 1
-            parts.append(f"{step_idx}. Check backups older than 7 days (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) and **always ask the user** whether to `--prune` or keep them.")
+            se_steps.append(f"{step_idx}. Review `{tmp_slash}` (promote or delete); check old backups (`backup.py --check-old --retention-days 7`) and **ask** before `--prune`.")
+            parts.extend(se_steps)
 
         if caveman_enabled:
             level = cfg.get("caveman_level", "full")
             level_rules_en = {
-                "lite": "No filler/hedging. Keep articles + short, crisp sentences.",
-                "full": "Drop articles, filler, pleasantries, hedging. Fragments OK, short synonyms. NO prose.",
-                "ultra": "MAX COMPRESSION: abbreviations (`DB/auth/cfg/fn/impl/req/res`), zero conjunctions, causal arrows (`X -> Y`), 1 word if enough.",
+                "lite": "No filler/hedging; short crisp sentences.",
+                "full": "Drop articles, filler, pleasantries, hedging. Fragments OK. NO prose.",
+                "ultra": "Abbreviations (`DB/auth/cfg/fn`), no conjunctions, arrows (`X -> Y`).",
             }
             parts.append("")
-            parts.append(f"## Token Efficiency & Caveman Mode (ALWAYS ACTIVE — level `{level}`)")
-            parts.append("")
-            parts.append(f"EVERY user-facing reply (including `SESSION START` / `SESSION END`) MUST start with `🦴` and be ultra-concise in caveman **{level}**:")
-            parts.append("- **Mandatory prefix (`🦴`)**: start EVERY user-facing reply with `🦴` to confirm Caveman active (do NOT prepend `🦴` or prose to tool-only turns / XML tool calls).")
-            parts.append(f"- **Style `{level}`**: {level_rules_en.get(level, level_rules_en['full'])}")
-            parts.append("- **Keep exact**: technical terms, paths, symbols, errors, code blocks. Normal format for code/commits/PRs.")
-            parts.append("- **Deactivate**: only on explicit request (`\"stop caveman\"` / `\"normal mode\"`).")
+            parts.append(f"## Caveman Mode (ALWAYS ACTIVE — `{level}`)")
+            parts.append(f"Start EVERY user-facing reply with `🦴` (not tool-only turns). {level_rules_en.get(level, level_rules_en['full'])} Keep exact terms/paths/symbols/code. Deactivate: `\"stop caveman\"` / `\"normal mode\"`.")
 
         parts.append(AI_KIT_END)
         return "\n".join(parts) + "\n"
@@ -1087,15 +1079,15 @@ def render_ai_kit_block(cfg: dict[str, Any], project: Path | None = None) -> str
         parts.append("")
 
     op_directives_it: list[tuple[str, str]] = [
-        ("always_fix", "- **Correggi sempre i problemi rilevati**: quando individui bug, inconsistenze, duplicati, riferimenti obsoleti o gap tecnici verificati, correggili direttamente invece di limitarti a segnalarli (chiedi conferma solo per azioni distruttive/irreversibili o analisi pure)."),
-        ("backup", "- **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason \"<motivo>\"` (salva in `~/.ai-kit-backups/<progetto>/` se `global` o `.harnkit/backup/` se `local` in `.harnkit/config.json`; Web UI ricerca/purge: `python .harnkit/scripts/backup_web.py`)."),
-        ("inline_scripts", f"- **Mai scripting inline — Script ingegnerizzati in `{tmp_slash}`**: non eseguire script inline (`python -c`, one-liner complessi). Crea sempre script temporanei in `{tmp_slash}` (gitignored) ingegnerizzati, parametrici, riutilizzabili e con documentazione automatica (`--help` / `Get-Help`, docstring/`.SYNOPSIS`)."),
-        ("no_commit", "- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite)."),
-        ("observability", "- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON giornalieri uniformi (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, compatibili Datadog/Vector, mai segreti/PII nei log); ispezione/ricerca/purge via `harnkit observability`."),
-        ("secure_by_design", "- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py --pii`, nessuna chiamata `shell=True`, validazione CSRF/Origin/Host/Content-Type e binding solo `127.0.0.1` per Web UI locali, query parametrizzate, default fail-closed)."),
-        ("enterprise_gates", "- **Quality & Enterprise Engineering Gates (Obbligatorio)**: aggiungi/aggiorna test automatici per ogni modifica funzionale o bug fix; blocca/verifica le dipendenze del progetto (lockfile + audit CVE/licenze prima di aggiungere pacchetti); usa scritture atomiche, timeout espliciti, retry con backoff e locking su stato condiviso concorrente; esegui `harnkit ci-check` in CI (gli hook Git locali sono bypassabili con `--no-verify`)."),
-        ("update_check", "- **Check versione al 1° turno / inizio sessione**: al primo turno di qualsiasi chat (e su `INIZIO SESSIONE`), esegui `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` (globale vs online) o `workspace.status` inizia con `outdated` (workspace locale vs globale), indica le versioni e chiedi all'utente se vuole eseguire `harnkit update`."),
-        ("unified_command", "- **Comando unico `/harnkit <comando>`** *(alias `/ai-kit` attivo)*: se l'utente scrive `/harnkit <comando>` o `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/harnkit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`)."),
+        ("always_fix", "- **Correggi sempre i problemi rilevati** direttamente (chiedi conferma solo per azioni distruttive/irreversibili o analisi pure)."),
+        ("backup", "- **Backup prima delle modifiche**: `python .harnkit/scripts/backup.py --reason \"<motivo>\" --files <f1> <f2>` (ometti `--files` solo per refactor estesi; Web UI: `backup_web.py`)."),
+        ("inline_scripts", f"- **Mai scripting inline**: no `python -c`/one-liner complessi; script parametrici e documentati (`--help`/`Get-Help`) in `{tmp_slash}`."),
+        ("no_commit", "- **Mai commit/push/release/bump** senza autorizzazione esplicita dopo verifica cross-OS."),
+        ("observability", "- **Observability**: script in `.harnkit/scripts/` DEVONO usare `ai_kit_log.py` (`run_logged`) per log NDJSON giornalieri (`~/.ai-kit-logs/`, mai segreti/PII; `harnkit observability`)."),
+        ("secure_by_design", "- **Secure by Design**: least privilege, validazione input/path traversal, zero segreti/PII (`secret_guard.py --pii`), nessuna chiamata `shell=True`, CSRF/Origin/Host/Content-Type + `127.0.0.1` per Web UI locali, query parametrizzate, default fail-closed."),
+        ("enterprise_gates", "- **Enterprise Gates**: test per ogni modifica/fix; dipendenze pinnate e auditate (lockfile + CVE/licenze); scritture atomiche, timeout espliciti, retry/backoff, locking; `harnkit ci-check` in CI."),
+        ("update_check", "- **Check versione (1° turno / inizio)**: `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Win: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se outdated, segnala versioni e proponi `harnkit update`."),
+        ("unified_command", "- **CLI `/harnkit <cmd>`** (alias `/ai-kit`): esegui `~/.agents/skills/harnkit/scripts/ai_kit.py <cmd>` (dettagli: `harnkit help`)."),
     ]
     active_ops_it = [line for did, line in op_directives_it if did not in disabled]
     if active_ops_it:
@@ -1115,67 +1107,45 @@ def render_ai_kit_block(cfg: dict[str, Any], project: Path | None = None) -> str
         if cfg.get("enable_team_mcp", False):
             parts.append(f"- **Condivisione live Git (MCP)**: `team-memory` su branch `{cfg.get('team_memory_branch', 'main')}`.")
         parts.append("")
-        parts.append("### Workflow di inizio sessione (\"SESSION START\" / \"INIZIO SESSIONE\")")
-        parts.append("Quando l'utente dice `\"SESSION START\"` o `\"INIZIO SESSIONE\"`, esegui direttamente:")
-        init_idx = 1
-        parts.append(f"{init_idx}. Check versione HARNKIT (TTL 12h): `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (su Windows PowerShell `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` o `workspace_outdated`, informa l'utente e proponi update (wizard `-i` se `requires_wizard=true`, scelta tra tutti i workspace o singolo progetto).")
-        init_idx += 1
+        parts.append("### Inizio sessione (\"SESSION START\" / \"INIZIO SESSIONE\")")
+        parts.append("1. Esegui check versione sopra.")
+        init_idx = 2
         if cfg.get("enable_ltm", True):
-            parts.append(f"{init_idx}. Leggi `.harnkit/ltm/runtime/last-recall.md` e `.harnkit/ltm/runtime/active-context.json`, oppure esegui `python .harnkit/ltm/bin/ltm.py files --limit 10` / `sessions --limit 5` / `health`.")
+            parts.append(f"{init_idx}. Leggi `.harnkit/ltm/runtime/last-recall.md` & `active-context.json` (o `ltm.py health/sessions`).")
             init_idx += 1
         if cfg.get("enable_enterprise_docs", True):
-            parts.append(f"{init_idx}. Leggi `docs/README.md` e i file `docs/` pertinenti.")
+            parts.append(f"{init_idx}. Leggi `docs/README.md` + `docs/` pertinenti.")
             init_idx += 1
         if cfg.get("enable_team_mcp", False):
-            parts.append(f"{init_idx}. Scarica aggiornamenti live condivisi (`team_recall` su `team-memory-mcp`) e verifica ridondanze/conflitti (`harnkit doc-merge --shared`).")
+            parts.append(f"{init_idx}. Esegui `team_recall` (`team-memory-mcp`) + `harnkit doc-merge --shared`.")
             init_idx += 1
-        caveman_note = (
-            f" **Output obbligatorio in caveman `{cfg.get('caveman_level', 'full')}` (no prosa).**"
-            if caveman_enabled
-            else ""
-        )
-        parts.append(
-            f"{init_idx}. Attiva direttive operative (`correggi sempre`, backup `.harnkit/scripts/backup.py`, mai scripting inline/`{tmp_slash}`, Caveman Mode) e riassumi contesto, thread aperti e prossimi passi.{caveman_note}"
-        )
+        caveman_note = f" Output caveman `{cfg.get('caveman_level', 'full')}`." if caveman_enabled else ""
+        parts.append(f"{init_idx}. Attiva regole (`correggi sempre`, backup, `{tmp_slash}`, Caveman) e riassumi contesto/next.{caveman_note}")
         parts.append("")
-        parts.append("### Workflow di fine sessione (\"SESSION END\" / \"FINE SESSIONE\")")
-        parts.append("Quando l'utente dice `\"SESSION END\"` o `\"FINE SESSIONE\"`, esegui direttamente:")
-        parts.append("1. Leggi i file pertinenti in `docs/` (`docs/README.md`, `docs/decisions.md`, `docs/lessons.md`, `docs/architecture.md`, `docs/runbook.md`).")
+        parts.append("### Fine sessione (\"SESSION END\" / \"FINE SESSIONE\")")
+        parts.append("1. Leggi `docs/` pertinenti (`decisions`, `lessons`, `architecture`, `runbook`).")
         step_idx = 2
         if cfg.get("enable_ltm", True):
-            parts.append(f"{step_idx}. Salva subito `[LOCAL]` in LTM (`ltm.py checkpoint` + `ltm.py regenerate`).")
+            parts.append(f"{step_idx}. Salva `[LOCAL]` (`ltm.py checkpoint` + `ltm.py regenerate`).")
             step_idx += 1
-        parts.append(f"{step_idx}. Mostra un riepilogo unico `[SHARED]` (ADR/lessons) chiedendo conferma in blocco (incluso se fare `git commit/push` di `docs/`); dopo conferma aggiorna `docs/` rispettando i template esistenti ed esegui `harnkit doc-merge` se ci sono sezioni sovrapposte.")
+        parts.append(f"{step_idx}. Conferma riepilogo `[SHARED]` (incl. eventuale `git commit/push` `docs/`); aggiorna template + `harnkit doc-merge` se sovrapposti.")
         step_idx += 1
         if cfg.get("enable_team_mcp", False):
-            parts.append(f"{step_idx}. Pubblica live su Git via `team-memory-mcp` (`team_record_decision`, `team_record_lesson`, `team_publish_handoff`).")
+            parts.append(f"{step_idx}. Pubblica via `team-memory-mcp` (`team_record_decision`/`lesson`/`publish_handoff`).")
             step_idx += 1
-        parts.append(f"{step_idx}. Valuta gli script in `{tmp_slash}`: se utili al progetto, promuovili a script strutturali in `scripts/` con documentazione ed esempi d'uso in `docs/` (altrimenti rimuovili).")
-        step_idx += 1
-        parts.append(f"{step_idx}. Controlla i backup più vecchi di 1 settimana (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) e **chiedi sempre all'utente** se svecchiarli (`--prune`) oppure mantenerli.")
+        parts.append(f"{step_idx}. Revisiona `{tmp_slash}` (promuovi o elimina); controlla backup vecchi (`backup.py --check-old --retention-days 7`) e **chiedi** prima di `--prune`.")
 
     if caveman_enabled:
         level = cfg.get("caveman_level", "full")
         level_rules = {
-            "lite": "Niente riempitivi/hedging. Mantieni articoli + frasi brevi e asciutte.",
-            "full": "Elimina articoli, congiunzioni superflue, convenevoli, hedging. Frammenti OK, sinonimi corti. NO prosa.",
-            "ultra": "MASSIMA COMPRESSIONE: abbreviazioni (`DB/auth/cfg/fn/impl/req/res`), zero congiunzioni, frecce causalità (`X → Y`), 1 parola se basta. VIETATE frasi complete.",
+            "lite": "Niente riempitivi/hedging; frasi brevi.",
+            "full": "Elimina articoli, riempitivi, convenevoli, hedging. Frammenti OK. NO prosa.",
+            "ultra": "Abbreviazioni (`DB/auth/cfg/fn`), zero congiunzioni, frecce (`X -> Y`).",
         }
         level_rule = level_rules.get(level, level_rules["full"])
         parts.append("")
-        parts.append(f"## Efficienza Token & Caveman Mode (SEMPRE ATTIVO — livello `{level}`)")
-        parts.append("")
-        parts.append(f"OGNI risposta all'utente (incluso `INIZIO SESSIONE` / `FINE SESSIONE`) DEVE iniziare con `🦴` ed essere all'osso in caveman **{level}**:")
-        parts.append("- **Indicatore obbligatorio (`🦴`)**: inizia OGNI risposta all'utente con `🦴` (es. `🦴 ...`) per confermare Caveman attivo (NON mettere `🦴` o testo nei turni intermedi di sola chiamata tool / XML).")
-        parts.append(f"- **Stile `{level}`**: {level_rule}")
-        parts.append("- **Mantieni esatti**: termini tecnici, path, simboli, errori, blocchi di codice. Codice/commit/PR in formato normale.")
-        parts.append("- **Esempio NO**: `\"Sessione avviata. Ho letto i file in docs/ e non risultano thread aperti. Dimmi su cosa lavorare.\"`")
-        if level == "ultra":
-            parts.append("- **Esempio SÌ (`ultra`)**: `\"🦴 Sessione OK. LTM: 0. Docs: template. Thread: 0. Next?\"`")
-        else:
-            parts.append("- **Esempio SÌ**: `\"🦴 Sessione OK. LTM vuoto, docs pronti, 0 thread aperti. Su cosa lavoriamo?\"`")
-        parts.append("- **Auto-Clarity**: testo chiaro completo solo per warning di sicurezza, azioni irreversibili o sequenze ambigue, poi riprendi caveman.")
-        parts.append("- **Disattivazione**: solo su richiesta esplicita (`\"stop caveman\"` / `\"normal mode\"`).")
+        parts.append(f"## Caveman Mode (SEMPRE ATTIVO — `{level}`)")
+        parts.append(f"Inizia OGNI risposta utente con `🦴` (no turni solo-tool). {level_rule} Mantieni esatti termini/path/simboli/codice. Disattiva: `\"stop caveman\"` / `\"normal mode\"`.")
 
     parts.append(AI_KIT_END)
     return "\n".join(parts) + "\n"

@@ -89,7 +89,12 @@ When the user types `/harnkit <command>` (or legacy `/ai-kit <command>`) in chat
 - `/harnkit doc-merge`: detect redundant/conflicting/broken-link docs & merge safely (`doc_merge.py`)
 - `/harnkit promote`: promote local LTM checkpoint/concept to shared docs (`doc_merge.py --promote`)
 - `/harnkit sync`: check/sync global skills & harness alignment with provenance (`sync_mgr.py`)
-- `/harnkit telemetry`: real harness transcript telemetry (`transcript_telemetry.py`)
+- `/harnkit telemetry`: real harness transcript telemetry & FinOps (`--project`, `--days`, `--billing-mode`, `--budget-usd`, `--budget-tokens`)
+- `/harnkit eval`: prompt/rule eval suite & cross-harness comparison (`agent_eval.py`)
+- `/harnkit context`: BM25 context packing (`--query`) & drift check/fix (`--drift [--fix]`)
+- `/harnkit skill-audit`: static security audit for skills/MCP + SHA-256 SBOM (`skill_audit.py`)
+- `/harnkit handoff`: multi-harness handoff packet protocol (`create|list|show|validate`)
+- `/harnkit guard`: runtime command guardrails & hash-chained audit log (`runtime_guard.py`)
 - `/harnkit ltm <args>`: pass-through to `ltm/bin/ltm.py`
 - `/harnkit mcp-probe`: test configured MCP servers (`scripts/mcp_probe.py`)
 - `/harnkit install-cli`: install global `harnkit` terminal command (plus `ai-kit` alias)

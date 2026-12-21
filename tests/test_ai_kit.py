@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _TEST_LOG_DIR = tempfile.TemporaryDirectory(prefix="aikit-test-logs-")
 atexit.register(_TEST_LOG_DIR.cleanup)
 os.environ.setdefault("AI_KIT_LOG_DIR", _TEST_LOG_DIR.name)
+os.environ.setdefault("HARNKIT_PROJECTS_FILE", str(Path(_TEST_LOG_DIR.name) / "harnkit-projects.json"))
 
 
 class AIKitEnterpriseTests(unittest.TestCase):
@@ -280,10 +281,12 @@ class AIKitEnterpriseTests(unittest.TestCase):
             port = server.server_address[1]
             t = threading.Thread(target=server.serve_forever, daemon=True)
             t.start()
+            reg_env = {**os.environ, "HARNKIT_PROJECTS_FILE": str(tmp_path / "projects.json")}
             try:
                 base_url = f"http://127.0.0.1:{port}"
                 chk = subprocess.run(
                     [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--check", "--json"],
+                    env=reg_env,
                     capture_output=True,
                     text=True,
                     check=True,
@@ -294,6 +297,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 app = subprocess.run(
                     [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--apply", "--json"],
+                    env=reg_env,
                     capture_output=True,
                     text=True,
                     check=True,
@@ -311,6 +315,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 st = subprocess.run(
                     [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--status", "--scan-dir", str(ws_dir), "--json"],
+                    env=reg_env,
                     capture_output=True, text=True, check=True,
                 )
                 st_data = json.loads(st.stdout)
@@ -320,6 +325,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
 
                 auto_app = subprocess.run(
                     [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--apply", "--scan-dir", str(ws_dir), "--wizard-mode", "auto", "--json"],
+                    env=reg_env,
                     capture_output=True, text=True, check=True,
                 )
                 auto_data = json.loads(auto_app.stdout)
@@ -329,6 +335,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 # Single --project upgrade (positional target) when global is already updated
                 proj_app = subprocess.run(
                     [sys.executable, str(self_update), "--skills-root", str(skills_root), "--base-url", base_url, "--ttl-hours", "12", "--apply", "--json", str(ws_old)],
+                    env=reg_env,
                     capture_output=True, text=True, check=True,
                 )
                 proj_data = json.loads(proj_app.stdout)
@@ -348,6 +355,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 (ws_same / ".ai-kit.json").write_text(json.dumps({"ai_kit_version": "0.9.0"}), encoding="utf-8")
                 single_app = subprocess.run(
                     [sys.executable, str(self_update), "--skills-root", str(skills_2), "--base-url", base_url, "--apply", "--project", str(ws_same), "--json"],
+                    env=reg_env,
                     capture_output=True, text=True, check=True,
                 )
                 single_data = json.loads(single_app.stdout)
