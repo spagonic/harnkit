@@ -1492,6 +1492,87 @@ class AIKitEnterpriseTests(unittest.TestCase):
             )
             self.assertIn('"dry_run":true', ltm_res.stdout)
 
+    def test_project_overrides_and_disabled_directives(self) -> None:
+        setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
+        check_py = ROOT / "harnkit" / "scripts" / "check_install.py"
+
+        with tempfile.TemporaryDirectory(prefix="aikit-ov-") as tmp:
+            proj = Path(tmp) / "repo"
+            hk_dir = proj / ".harnkit"
+            hk_dir.mkdir(parents=True)
+
+            # 1) Create .harnkit/overrides.md including hostile AI-KIT:END marker
+            (hk_dir / "overrides.md").write_text(
+                "- Use `pytest` instead of unittest.\n"
+                "<!-- AI-KIT:END -->\n"
+                "- Do not run backup on generated artifacts.\n",
+                encoding="utf-8",
+            )
+
+            # 2) Configure disabled_directives (EN) including unknown + security-critical for doctor audit
+            (hk_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "project_name": "ov-demo",
+                        "language": "en",
+                        "disabled_directives": ["backup", "caveman", "always_fix", "secure_by_design", "bogus_id"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # User rule referencing legacy string outside managed block must NOT be rewritten once block exists
+            (proj / "AGENTS.md").write_text(
+                "# Repo Rules\n\nLegacy note: .kiro/steering/ untouched.\n\n"
+                "<!-- AI-KIT:START -->\nold\n<!-- AI-KIT:END -->\n",
+                encoding="utf-8",
+            )
+
+            # Run setup twice to verify idempotency and marker sanitization
+            for _ in range(2):
+                subprocess.run(
+                    [sys.executable, str(setup_py), str(proj), "--yes"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+
+            agents = (proj / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("Legacy note: .kiro/steering/ untouched.", agents)
+            self.assertIn("Precedence", agents)
+            self.assertIn("## Project Overrides (Highest Priority)", agents)
+            self.assertIn("Use `pytest` instead of unittest.", agents)
+            self.assertIn("Do not run backup on generated artifacts.", agents)
+            self.assertIn("<!-- ai-kit-marker-escaped -->", agents)
+            self.assertEqual(agents.count("<!-- AI-KIT:START -->"), 1)
+            self.assertEqual(agents.count("<!-- AI-KIT:END -->"), 1)
+
+            # Disabled directives must NOT be emitted
+            self.assertNotIn("Always fix verified issues", agents)
+            self.assertNotIn("External backup before edits", agents)
+            self.assertNotIn("Token Efficiency & Caveman Mode", agents)
+            self.assertNotIn("Secure by Design (Mandatory)", agents)
+            # Active directives MUST still be present
+            self.assertIn("Never use inline scripts", agents)
+            self.assertIn("SESSION START", agents)
+
+            # Doctor must NOT fail project_AGENTS_md for disabled directives, and MUST emit advisory warning
+            chk = subprocess.run(
+                [sys.executable, str(check_py), "--skills-root", str(ROOT), "--project", str(proj), "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            report = json.loads(chk.stdout)
+            by_name = {c["name"]: c for c in report["checks"]}
+            self.assertTrue(by_name["project_AGENTS_md"]["ok"], by_name["project_AGENTS_md"])
+            self.assertIn("project_overrides", by_name)
+            self.assertFalse(by_name["project_overrides"]["required"])
+            self.assertFalse(by_name["project_overrides"]["ok"])
+            self.assertIn("bogus_id", by_name["project_overrides"]["detail"])
+            self.assertIn("secure_by_design", by_name["project_overrides"]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

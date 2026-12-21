@@ -29,7 +29,7 @@
   "create_backup": true,
   "migrate_hybrid": true,
   "cleanup_legacy": false,
-  "ai_kit_version": "1.3.0",
+  "ai_kit_version": "1.3.1",
   "resource_hashes": {
     ".harnkit/ltm/bin/ltm.py": "930695ce7dd32f8c",
     ".harnkit/ltm/bin/ltm_web.py": "39253e5fd40118a5",

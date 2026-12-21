@@ -30,12 +30,28 @@ from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = SKILL_ROOT / "resources"
-AI_KIT_VERSION = "1.3.1"
+AI_KIT_VERSION = "1.4.0"
 HARNKIT_DIR = ".harnkit"
 AI_KIT_CONFIG_FILE = ".harnkit/config.json"
 LEGACY_CONFIG_FILE = ".ai-kit.json"
 AI_KIT_START = "<!-- AI-KIT:START -->"
 AI_KIT_END = "<!-- AI-KIT:END -->"
+OVERRIDES_FILE = ".harnkit/overrides.md"
+MAX_OVERRIDES_BYTES = 65536
+DIRECTIVE_IDS = (
+    "always_fix",
+    "backup",
+    "inline_scripts",
+    "no_commit",
+    "observability",
+    "secure_by_design",
+    "enterprise_gates",
+    "update_check",
+    "unified_command",
+    "session_workflows",
+    "caveman",
+)
+SECURITY_CRITICAL_DIRECTIVES = ("secure_by_design", "no_commit")
 
 HARNKIT_MANAGED_SCRIPTS = (
     "harnkit_ui.py",
@@ -200,6 +216,56 @@ def default_mcp_server_path() -> str:
     return "team-memory-mcp/server.py"
 
 
+def normalize_disabled_directives(raw: Any) -> list[str]:
+    """Return deduplicated, lowercased directive IDs from config (unknown IDs retained for doctor warnings)."""
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        val = item.strip().lower()
+        if val and val not in seen:
+            seen.add(val)
+            out.append(val)
+    return out
+
+
+def load_project_overrides(project: Path | None) -> tuple[str, list[str]]:
+    """Safely load optional .harnkit/overrides.md (no symlink escape, bounded size, marker sanitization)."""
+    if project is None:
+        return "", []
+    warnings: list[str] = []
+    cand = project / OVERRIDES_FILE
+    if not cand.exists() and not cand.is_symlink():
+        return "", []
+    try:
+        root_resolved = project.resolve()
+        if cand.is_symlink():
+            return "", [f"{OVERRIDES_FILE}: rejected symlink (Secure by Design)"]
+        resolved = cand.resolve()
+        if not resolved.is_relative_to(root_resolved):
+            return "", [f"{OVERRIDES_FILE}: rejected path outside project root"]
+        if not resolved.is_file():
+            return "", []
+        raw_bytes = resolved.read_bytes()
+    except OSError as exc:
+        return "", [f"{OVERRIDES_FILE}: unreadable ({exc})"]
+
+    if len(raw_bytes) > MAX_OVERRIDES_BYTES:
+        raw_bytes = raw_bytes[:MAX_OVERRIDES_BYTES]
+        warnings.append(f"{OVERRIDES_FILE}: truncated to {MAX_OVERRIDES_BYTES} bytes")
+
+    text = raw_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
+    if AI_KIT_START in text or AI_KIT_END in text:
+        text = text.replace(AI_KIT_START, "<!-- ai-kit-marker-escaped -->").replace(
+            AI_KIT_END, "<!-- ai-kit-marker-escaped -->"
+        )
+        warnings.append(f"{OVERRIDES_FILE}: sanitized embedded AI-KIT block markers")
+    return text, warnings
+
+
 def load_config(project: Path) -> dict[str, Any]:
     cfg_path = project / AI_KIT_CONFIG_FILE
     if not cfg_path.is_file():
@@ -231,6 +297,7 @@ def load_config(project: Path) -> dict[str, Any]:
         "create_backup": True,
         "migrate_hybrid": True,
         "cleanup_legacy": False,
+        "disabled_directives": [],
     }
     if cfg_path.exists():
         try:
@@ -242,6 +309,7 @@ def load_config(project: Path) -> dict[str, Any]:
     if base.get("tmp_dir") == ".harnkit/tmp":
         base["tmp_dir"] = DEFAULT_TMP_DIR
     base["tmp_dir"] = normalize_tmp_dir(base.get("tmp_dir"))
+    base["disabled_directives"] = normalize_disabled_directives(base.get("disabled_directives"))
     return base
 
 
@@ -911,28 +979,44 @@ def patch_gitignore(project: Path, tmp_dir: str = DEFAULT_TMP_DIR, dry_run: bool
         gi.write_text(block, encoding="utf-8")
 
 
-def render_ai_kit_block(cfg: dict[str, Any]) -> str:
+def render_ai_kit_block(cfg: dict[str, Any], project: Path | None = None) -> str:
     lang = detect_lang(str(cfg.get("language", "auto")))
     tmp_dir = normalize_tmp_dir(cfg.get("tmp_dir"))
     tmp_slash = f"{tmp_dir}/"
+    disabled = set(normalize_disabled_directives(cfg.get("disabled_directives")))
+    overrides_text, _override_warnings = load_project_overrides(project)
+    caveman_enabled = bool(cfg.get("enable_caveman", True)) and ("caveman" not in disabled)
     parts: list[str] = [AI_KIT_START]
 
     if lang == "en":
-        parts.append("## HARNKIT Operational Directives (Mandatory — Enterprise Standard)")
+        parts.append(f"> **Precedence**: Project rules outside this block and `{OVERRIDES_FILE}` always take precedence over HARNKIT default directives below.")
         parts.append("")
-        parts.append("- **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive/irreversible actions or read-only analysis requests).")
-        parts.append("- **External backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason \"<reason>\"` (stored in `~/.ai-kit-backups/<project>/` if `global` or `.harnkit/backup/` if `local` in `.harnkit/config.json`; Web UI search/purge: `python .harnkit/scripts/backup_web.py`).")
-        parts.append(f"- **Never use inline scripts — Engineered scripts in `{tmp_slash}`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `{tmp_slash}` (gitignored), parameterized and documented (`--help` / `Get-Help`).")
-        parts.append("- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification.")
-        parts.append("- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform daily NDJSON logs (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, Datadog/Vector-ready, never logging secrets or PII); inspect/purge via `harnkit observability`.")
-        parts.append("- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py --pii`, no `shell=True`, CSRF/Origin/Host/Content-Type validation and `127.0.0.1` binding for local Web UIs, parameterized queries, fail-closed security defaults).")
-        parts.append("- **Enterprise Engineering Gates (Mandatory)**: add/update automated tests for every behavior change or bug fix; pin and audit project dependencies (lockfile + CVE/license check before adding packages); use atomic writes, explicit timeouts, bounded retries with backoff, and file locking for concurrent shared state; enforce `harnkit ci-check` in CI (local Git hooks are convenience only and bypassable via `--no-verify`).")
-        parts.append("- **Update check on first chat turn / session start**: on the first turn of any chat (and on `SESSION START`), run `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` (global vs online) or `workspace.status` starts with `outdated` (local workspace vs global), report current vs available versions and ask the user if they want to run `harnkit update`.")
-        parts.append("- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
-        parts.append("")
-        parts.append("")
+        if overrides_text:
+            parts.append("## Project Overrides (Highest Priority)")
+            parts.append("")
+            parts.append(overrides_text)
+            parts.append("")
 
-        if cfg.get("enable_ltm", True) or cfg.get("enable_enterprise_docs", True):
+        op_directives: list[tuple[str, str]] = [
+            ("always_fix", "- **Always fix verified issues**: when you find verified bugs, inconsistencies, duplicates, stale references, or technical gaps, fix them directly instead of only reporting them (ask confirmation only for destructive/irreversible actions or read-only analysis requests)."),
+            ("backup", "- **External backup before edits (outside Git)**: before modifying project files, run `python .harnkit/scripts/backup.py --reason \"<reason>\"` (stored in `~/.ai-kit-backups/<project>/` if `global` or `.harnkit/backup/` if `local` in `.harnkit/config.json`; Web UI search/purge: `python .harnkit/scripts/backup_web.py`)."),
+            ("inline_scripts", f"- **Never use inline scripts — Engineered scripts in `{tmp_slash}`**: do not run inline scripts (`python -c`, complex one-liners). Put temporary scripts in `{tmp_slash}` (gitignored), parameterized and documented (`--help` / `Get-Help`)."),
+            ("no_commit", "- **Never commit/push/release/bump without explicit authorization**: run `git commit`, `git push`, `gh release`, or version bumps only when explicitly requested by the user after full cross-OS verification."),
+            ("observability", "- **Observability & Structured Logging (Mandatory)**: every existing and new script in `.harnkit/scripts/` MUST use `.harnkit/scripts/ai_kit_log.py` (`run_logged`) to emit uniform daily NDJSON logs (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, Datadog/Vector-ready, never logging secrets or PII); inspect/purge via `harnkit observability`."),
+            ("secure_by_design", "- **Secure by Design (Mandatory)**: all existing and new code and documentation MUST follow *Secure by Design* principles (least privilege, input/path-traversal validation, zero hardcoded secrets/PII via `secret_guard.py --pii`, no `shell=True`, CSRF/Origin/Host/Content-Type validation and `127.0.0.1` binding for local Web UIs, parameterized queries, fail-closed security defaults)."),
+            ("enterprise_gates", "- **Enterprise Engineering Gates (Mandatory)**: add/update automated tests for every behavior change or bug fix; pin and audit project dependencies (lockfile + CVE/license check before adding packages); use atomic writes, explicit timeouts, bounded retries with backoff, and file locking for concurrent shared state; enforce `harnkit ci-check` in CI (local Git hooks are convenience only and bypassable via `--no-verify`)."),
+            ("update_check", "- **Update check on first chat turn / session start**: on the first turn of any chat (and on `SESSION START`), run `python3 ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); if `update_available` (global vs online) or `workspace.status` starts with `outdated` (local workspace vs global), report current vs available versions and ask the user if they want to run `harnkit update`."),
+            ("unified_command", "- **Unified command `/harnkit <command>`** *(legacy `/ai-kit` alias active)*: when the user writes `/harnkit <command>` or `/ai-kit <command>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), run `python3 ~/.agents/skills/harnkit/scripts/ai_kit.py <command>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`)."),
+        ]
+        active_ops = [line for did, line in op_directives if did not in disabled]
+        if active_ops:
+            parts.append("## HARNKIT Operational Directives (Mandatory — Enterprise Standard)")
+            parts.append("")
+            parts.extend(active_ops)
+            parts.append("")
+            parts.append("")
+
+        if "session_workflows" not in disabled and (cfg.get("enable_ltm", True) or cfg.get("enable_enterprise_docs", True)):
             parts.append("## LTM Memory & Team Documentation (Mandatory Driver)")
             parts.append("")
             if cfg.get("enable_ltm", True):
@@ -956,7 +1040,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             if cfg.get("enable_team_mcp", False):
                 parts.append(f"{init_idx}. Pull live shared team updates (`team_recall` on `team-memory-mcp`) and check for doc redundancies/conflicts (`harnkit doc-merge --shared`).")
                 init_idx += 1
-            caveman_note = f" **Mandatory output in caveman `{cfg.get('caveman_level', 'full')}` (no prose).**" if cfg.get("enable_caveman", True) else ""
+            caveman_note = f" **Mandatory output in caveman `{cfg.get('caveman_level', 'full')}` (no prose).**" if caveman_enabled else ""
             parts.append(f"{init_idx}. Activate operational directives (`always fix`, `.harnkit/scripts/backup.py`, `{tmp_slash}` scripts, Caveman Mode) and summarize active context, open threads, and next steps.{caveman_note}")
             parts.append("")
             parts.append("### Session End Workflow (\"SESSION END\" / \"FINE SESSIONE\")")
@@ -975,7 +1059,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             step_idx += 1
             parts.append(f"{step_idx}. Check backups older than 7 days (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) and **always ask the user** whether to `--prune` or keep them.")
 
-        if cfg.get("enable_caveman", True):
+        if caveman_enabled:
             level = cfg.get("caveman_level", "full")
             level_rules_en = {
                 "lite": "No filler/hedging. Keep articles + short, crisp sentences.",
@@ -994,21 +1078,34 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         parts.append(AI_KIT_END)
         return "\n".join(parts) + "\n"
 
-    parts.append("## Direttive operative HARNKIT (Obbligatorie — Standard Enterprise)")
+    parts.append(f"> **Priorità**: Le regole del progetto fuori da questo blocco e `{OVERRIDES_FILE}` hanno sempre priorità sulle direttive HARNKIT predefinite sotto.")
     parts.append("")
-    parts.append("- **Correggi sempre i problemi rilevati**: quando individui bug, inconsistenze, duplicati, riferimenti obsoleti o gap tecnici verificati, correggili direttamente invece di limitarti a segnalarli (chiedi conferma solo per azioni distruttive/irreversibili o analisi pure).")
-    parts.append("- **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason \"<motivo>\"` (salva in `~/.ai-kit-backups/<progetto>/` se `global` o `.harnkit/backup/` se `local` in `.harnkit/config.json`; Web UI ricerca/purge: `python .harnkit/scripts/backup_web.py`).")
-    parts.append(f"- **Mai scripting inline — Script ingegnerizzati in `{tmp_slash}`**: non eseguire script inline (`python -c`, one-liner complessi). Crea sempre script temporanei in `{tmp_slash}` (gitignored) ingegnerizzati, parametrici, riutilizzabili e con documentazione automatica (`--help` / `Get-Help`, docstring/`.SYNOPSIS`).")
-    parts.append("- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite).")
-    parts.append("- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON giornalieri uniformi (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, compatibili Datadog/Vector, mai segreti/PII nei log); ispezione/ricerca/purge via `harnkit observability`.")
-    parts.append("- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py --pii`, nessuna chiamata `shell=True`, validazione CSRF/Origin/Host/Content-Type e binding solo `127.0.0.1` per Web UI locali, query parametrizzate, default fail-closed).")
-    parts.append("- **Quality & Enterprise Engineering Gates (Obbligatorio)**: aggiungi/aggiorna test automatici per ogni modifica funzionale o bug fix; blocca/verifica le dipendenze del progetto (lockfile + audit CVE/licenze prima di aggiungere pacchetti); usa scritture atomiche, timeout espliciti, retry con backoff e locking su stato condiviso concorrente; esegui `harnkit ci-check` in CI (gli hook Git locali sono bypassabili con `--no-verify`).")
-    parts.append("- **Check versione al 1° turno / inizio sessione**: al primo turno di qualsiasi chat (e su `INIZIO SESSIONE`), esegui `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` (globale vs online) o `workspace.status` inizia con `outdated` (workspace locale vs globale), indica le versioni e chiedi all'utente se vuole eseguire `harnkit update`.")
-    parts.append("- **Comando unico `/harnkit <comando>`** *(alias `/ai-kit` attivo)*: se l'utente scrive `/harnkit <comando>` o `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/harnkit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`).")
-    parts.append("")
-    parts.append("")
+    if overrides_text:
+        parts.append("## Override del Progetto (Priorità massima)")
+        parts.append("")
+        parts.append(overrides_text)
+        parts.append("")
 
-    if cfg.get("enable_ltm", True) or cfg.get("enable_enterprise_docs", True):
+    op_directives_it: list[tuple[str, str]] = [
+        ("always_fix", "- **Correggi sempre i problemi rilevati**: quando individui bug, inconsistenze, duplicati, riferimenti obsoleti o gap tecnici verificati, correggili direttamente invece di limitarti a segnalarli (chiedi conferma solo per azioni distruttive/irreversibili o analisi pure)."),
+        ("backup", "- **Backup automatico prima di ogni modifica (fuori Git)**: prima di qualsiasi modifica ai file di progetto, esegui `python .harnkit/scripts/backup.py --reason \"<motivo>\"` (salva in `~/.ai-kit-backups/<progetto>/` se `global` o `.harnkit/backup/` se `local` in `.harnkit/config.json`; Web UI ricerca/purge: `python .harnkit/scripts/backup_web.py`)."),
+        ("inline_scripts", f"- **Mai scripting inline — Script ingegnerizzati in `{tmp_slash}`**: non eseguire script inline (`python -c`, one-liner complessi). Crea sempre script temporanei in `{tmp_slash}` (gitignored) ingegnerizzati, parametrici, riutilizzabili e con documentazione automatica (`--help` / `Get-Help`, docstring/`.SYNOPSIS`)."),
+        ("no_commit", "- **Mai commit/push/release/bump senza autorizzazione esplicita**: esegui `git commit`, `git push`, `gh release` o bump versione solo quando richiesto dall'utente, dopo verifica completa (edge case cross-OS, path, shell e test suite)."),
+        ("observability", "- **Observability & Logging Strutturato (Obbligatorio)**: ogni script esistente e nuovo in `.harnkit/scripts/` DEVE usare `.harnkit/scripts/ai_kit_log.py` (`run_logged`) per emettere log NDJSON giornalieri uniformi (`~/.ai-kit-logs/ai-kit-YYYY-MM-DD.jsonl`, compatibili Datadog/Vector, mai segreti/PII nei log); ispezione/ricerca/purge via `harnkit observability`."),
+        ("secure_by_design", "- **Secure by Design (Obbligatorio)**: tutto il codice e la documentazione (esistenti e nuovi) DEVONO seguire i principi *Secure by Design* (least privilege, validazione input/path traversal, zero segreti/PII via `secret_guard.py --pii`, nessuna chiamata `shell=True`, validazione CSRF/Origin/Host/Content-Type e binding solo `127.0.0.1` per Web UI locali, query parametrizzate, default fail-closed)."),
+        ("enterprise_gates", "- **Quality & Enterprise Engineering Gates (Obbligatorio)**: aggiungi/aggiorna test automatici per ogni modifica funzionale o bug fix; blocca/verifica le dipendenze del progetto (lockfile + audit CVE/licenze prima di aggiungere pacchetti); usa scritture atomiche, timeout espliciti, retry con backoff e locking su stato condiviso concorrente; esegui `harnkit ci-check` in CI (gli hook Git locali sono bypassabili con `--no-verify`)."),
+        ("update_check", "- **Check versione al 1° turno / inizio sessione**: al primo turno di qualsiasi chat (e su `INIZIO SESSIONE`), esegui `python ~/.agents/skills/harnkit/scripts/self_update.py --check --project . --ttl-hours 12` (Windows PowerShell: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\self_update.py`); se `update_available` (globale vs online) o `workspace.status` inizia con `outdated` (workspace locale vs globale), indica le versioni e chiedi all'utente se vuole eseguire `harnkit update`."),
+        ("unified_command", "- **Comando unico `/harnkit <comando>`** *(alias `/ai-kit` attivo)*: se l'utente scrive `/harnkit <comando>` o `/ai-kit <comando>` in chat (`help`, `prereqs`, `local-doc`, `shared-doc`, `version`, `update`, `backup`, `observability`, `setup`, `doctor`, `ci-check`, `secret-scan`, `hooks`, `digest`, `doc-merge`, `promote`, `sync`, `telemetry`, `ltm`, `mcp-probe`), esegui `python ~/.agents/skills/harnkit/scripts/ai_kit.py <comando>` (Windows: `$env:USERPROFILE\\.agents\\skills\\harnkit\\scripts\\ai_kit.py`)."),
+    ]
+    active_ops_it = [line for did, line in op_directives_it if did not in disabled]
+    if active_ops_it:
+        parts.append("## Direttive operative HARNKIT (Obbligatorie — Standard Enterprise)")
+        parts.append("")
+        parts.extend(active_ops_it)
+        parts.append("")
+        parts.append("")
+
+    if "session_workflows" not in disabled and (cfg.get("enable_ltm", True) or cfg.get("enable_enterprise_docs", True)):
         parts.append("## Memoria LTM & Documentazione Team (Driver obbligatorio)")
         parts.append("")
         if cfg.get("enable_ltm", True):
@@ -1034,7 +1131,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
             init_idx += 1
         caveman_note = (
             f" **Output obbligatorio in caveman `{cfg.get('caveman_level', 'full')}` (no prosa).**"
-            if cfg.get("enable_caveman", True)
+            if caveman_enabled
             else ""
         )
         parts.append(
@@ -1057,7 +1154,7 @@ def render_ai_kit_block(cfg: dict[str, Any]) -> str:
         step_idx += 1
         parts.append(f"{step_idx}. Controlla i backup più vecchi di 1 settimana (`python .harnkit/scripts/backup.py --check-old --retention-days 7`) e **chiedi sempre all'utente** se svecchiarli (`--prune`) oppure mantenerli.")
 
-    if cfg.get("enable_caveman", True):
+    if caveman_enabled:
         level = cfg.get("caveman_level", "full")
         level_rules = {
             "lite": "Niente riempitivi/hedging. Mantieni articoli + frasi brevi e asciutte.",
@@ -1093,18 +1190,20 @@ def write_cross_harness_instructions(project: Path, cfg: dict[str, Any], dry_run
         for p in docs.rglob("*.md")
     ) if docs.exists() else []
 
-    ai_kit_block = render_ai_kit_block(cfg)
+    ai_kit_block = render_ai_kit_block(cfg, project=project)
     agents_path = project / "AGENTS.md"
     if agents_path.exists():
         text = agents_path.read_text(encoding="utf-8", errors="replace")
-        text = text.replace(".kiro/steering/", "docs/")
-        text = text.replace("python scripts/backup.py", "python .harnkit/scripts/backup.py")
-        if normalize_tmp_dir(cfg.get("tmp_dir")) == "tmp":
-            text = text.replace("in `.harnkit/tmp/`", "in `tmp/`")
-        text = text.replace("`.harnkit/docs/README.md`", "`docs/README.md`")
-        text = text.replace("`.harnkit/docs/`", "`docs/`")
-        text = text.replace("`docs/ltm-operations.md`", "`.harnkit/docs/ltm-operations.md`")
-        if AI_KIT_START in text and AI_KIT_END in text:
+        has_managed_block = AI_KIT_START in text and AI_KIT_END in text
+        if not has_managed_block:
+            text = text.replace(".kiro/steering/", "docs/")
+            text = text.replace("python scripts/backup.py", "python .harnkit/scripts/backup.py")
+            if normalize_tmp_dir(cfg.get("tmp_dir")) == "tmp":
+                text = text.replace("in `.harnkit/tmp/`", "in `tmp/`")
+            text = text.replace("`.harnkit/docs/README.md`", "`docs/README.md`")
+            text = text.replace("`.harnkit/docs/`", "`docs/`")
+            text = text.replace("`docs/ltm-operations.md`", "`.harnkit/docs/ltm-operations.md`")
+        if has_managed_block:
             text = re.sub(
                 re.escape(AI_KIT_START) + r"[\s\S]*?" + re.escape(AI_KIT_END) + r"\r?\n?",
                 lambda _m: ai_kit_block,

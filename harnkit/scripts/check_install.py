@@ -188,26 +188,96 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
     if not project.is_dir():
         return [check_item("project_dir", False, f"directory not found: {project}")]
 
+    cfg_data: dict[str, Any] = {}
+    cfg_path = project / ".harnkit" / "config.json"
+    if cfg_path.is_file():
+        try:
+            loaded_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_cfg, dict):
+                cfg_data = loaded_cfg
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+
+    known_directive_ids = {
+        "always_fix",
+        "backup",
+        "inline_scripts",
+        "no_commit",
+        "observability",
+        "secure_by_design",
+        "enterprise_gates",
+        "update_check",
+        "unified_command",
+        "session_workflows",
+        "caveman",
+    }
+    security_critical_ids = {"secure_by_design", "no_commit"}
+    raw_disabled = cfg_data.get("disabled_directives")
+    disabled_directives: set[str] = set()
+    if isinstance(raw_disabled, list):
+        disabled_directives = {s.strip().lower() for s in raw_disabled if isinstance(s, str) and s.strip()}
+
     agents = project / "AGENTS.md"
     if agents.is_file():
         text = agents.read_text(encoding="utf-8", errors="replace")
-        marker_groups = [
-            ("Always fix verified issues", "Correggi sempre i problemi rilevati"),
-            (".harnkit/scripts/backup.py", "scripts/backup.py"),
-            ("Never use inline", "Mai scripting inline"),
-            ("SESSION START", "INIZIO SESSIONE"),
-            ("SESSION END", "FINE SESSIONE"),
+        marker_groups: list[tuple[str, tuple[str, ...]]] = [
+            ("always_fix", ("Always fix verified issues", "Correggi sempre i problemi rilevati")),
+            ("backup", (".harnkit/scripts/backup.py", "scripts/backup.py")),
+            ("inline_scripts", ("Never use inline", "Mai scripting inline")),
+            ("session_workflows", ("SESSION START", "INIZIO SESSIONE")),
+            ("session_workflows", ("SESSION END", "FINE SESSIONE")),
         ]
-        missing = [grp[0] for grp in marker_groups if not any(m in text for m in grp)]
+        missing = [
+            grp[0]
+            for did, grp in marker_groups
+            if did not in disabled_directives and not any(m in text for m in grp)
+        ]
         results.append(
             check_item(
                 "project_AGENTS_md",
                 len(missing) == 0,
-                "all directives & keywords present" if not missing else f"missing: {missing}",
+                "all active directives & keywords present" if not missing else f"missing: {missing}",
             )
         )
     else:
         results.append(check_item("project_AGENTS_md", False, f"missing {agents}"))
+
+    overrides_path = project / ".harnkit" / "overrides.md"
+    override_warnings: list[str] = []
+    override_notes: list[str] = []
+    if overrides_path.is_symlink():
+        override_warnings.append("overrides.md is a symlink (rejected by Secure by Design)")
+    elif overrides_path.exists():
+        try:
+            resolved_ov = overrides_path.resolve()
+            if not resolved_ov.is_relative_to(project.resolve()):
+                override_warnings.append("overrides.md resolves outside project root (rejected)")
+            elif resolved_ov.is_file():
+                ov_text = resolved_ov.read_text(encoding="utf-8", errors="replace")
+                if "<!-- AI-KIT:START -->" in ov_text or "<!-- AI-KIT:END -->" in ov_text:
+                    override_warnings.append("overrides.md contains AI-KIT block markers (sanitized on setup)")
+                override_notes.append(".harnkit/overrides.md active")
+        except OSError as exc:
+            override_warnings.append(f"overrides.md unreadable ({exc})")
+    if disabled_directives:
+        override_notes.append(f"disabled={sorted(disabled_directives)}")
+        unknown_ids = sorted(disabled_directives - known_directive_ids)
+        if unknown_ids:
+            override_warnings.append(f"unknown disabled_directives: {unknown_ids}")
+        crit_disabled = sorted(disabled_directives & security_critical_ids)
+        if crit_disabled:
+            override_warnings.append(f"security-critical directives disabled: {crit_disabled}")
+    if override_notes or override_warnings:
+        detail = "; ".join(override_notes + [f"WARNING: {w}" for w in override_warnings])
+        results.append(
+            check_item(
+                "project_overrides",
+                len(override_warnings) == 0,
+                detail,
+                required=False,
+                fix="Review .harnkit/overrides.md and disabled_directives in .harnkit/config.json.",
+            )
+        )
 
     backup_py = _hk_path(project, ".harnkit/scripts/backup.py", "scripts/backup.py")
     results.append(
@@ -229,16 +299,10 @@ def check_project(project: Path, skills_root: Path | None = None, strict: bool =
         results.append(check_item("project_backup_checkold", ok, "check_old OK" if ok else (err or out)))
 
     tmp_dir = "tmp"
-    cfg_path = project / ".harnkit" / "config.json"
-    if cfg_path.is_file():
-        try:
-            cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if isinstance(cfg_data, dict) and isinstance(cfg_data.get("tmp_dir"), str) and cfg_data["tmp_dir"].strip():
-                cand_tmp = cfg_data["tmp_dir"].strip().replace("\\", "/").strip("/")
-                if cand_tmp and ".." not in cand_tmp.split("/"):
-                    tmp_dir = cand_tmp
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            pass
+    if isinstance(cfg_data.get("tmp_dir"), str) and cfg_data["tmp_dir"].strip():
+        cand_tmp = cfg_data["tmp_dir"].strip().replace("\\", "/").strip("/")
+        if cand_tmp and ".." not in cand_tmp.split("/"):
+            tmp_dir = cand_tmp
     tmp_rule = f"{tmp_dir}/"
 
     gitignore = project / ".gitignore"
