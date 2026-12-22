@@ -158,7 +158,7 @@ def _collect_skill_files(root: Path, skill_dirs: list[Path] | None = None) -> li
         for p in sorted(base.rglob("*")):
             if not p.is_file() or p.is_symlink():
                 continue
-            if any(part in SKIP_PARTS for part in p.parts):
+            if any(part in SKIP_PARTS for part in p.relative_to(base).parts):
                 continue
             if p.name == "SKILL.md" or p.name == "AGENTS.md" or p.suffix.lower() in (".py", ".sh", ".ps1"):
                 files.append(p)

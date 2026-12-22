@@ -69,6 +69,7 @@ def _build_project_matchers(project: Path | str | None) -> list[str]:
         _norm_path_token(resolved),
         _norm_path_token(raw),
         _claude_slug(resolved),
+        _claude_slug(raw),
     }
     return sorted(t for t in tokens if len(t) >= 2)
 
@@ -489,7 +490,7 @@ def collect_telemetry(
     """Collect real aggregate metrics and FinOps/subscription telemetry from local AI transcripts."""
     home = (home_dir or Path.home()).expanduser().resolve()
     proj_path = Path(project).expanduser().resolve() if project else None
-    matchers = _build_project_matchers(proj_path) if proj_path else []
+    matchers = _build_project_matchers(project) if project else []
     pricing, meta = load_pricing(pricing_file=pricing_file, project=proj_path)
     effective_mode = (billing_mode or meta.get("billing_mode") or "api").lower()
     if effective_mode not in ("api", "subscription", "hybrid"):

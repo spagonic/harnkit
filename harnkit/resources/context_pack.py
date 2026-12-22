@@ -58,7 +58,7 @@ def _iter_corpus_files(project: Path) -> list[Path]:
         for p in sorted(base.rglob("*")):
             if not p.is_file() or p.is_symlink():
                 continue
-            if any(part in SKIP_PARTS for part in p.parts):
+            if any(part in SKIP_PARTS for part in p.relative_to(project).parts):
                 continue
             if p.suffix.lower() in (".md", ".txt", ".json", ".jsonl"):
                 files.append(p)
@@ -177,7 +177,7 @@ def detect_drift(project: Path) -> dict[str, Any]:
     docs_dir = root / "docs"
     if docs_dir.is_dir():
         for md in sorted(docs_dir.rglob("*.md")):
-            if not any(part in SKIP_PARTS for part in md.parts):
+            if not any(part in SKIP_PARTS for part in md.relative_to(root).parts):
                 targets.append(md)
 
     findings: list[dict[str, str]] = []
