@@ -112,7 +112,8 @@ def load_pricing(pricing_file: Path | None = None, project: Path | None = None) 
         except (OSError, json.JSONDecodeError):
             continue
         if isinstance(raw, dict):
-            raw_meta = raw.get("_meta") if isinstance(raw.get("_meta"), dict) else {}
+            maybe_meta = raw.get("_meta")
+            raw_meta: dict[str, Any] = maybe_meta if isinstance(maybe_meta, dict) else {}
             bm = str(raw_meta.get("billing_mode") or raw.get("billing_mode") or "").strip().lower()
             if bm in ("api", "subscription", "hybrid"):
                 meta["billing_mode"] = bm
@@ -553,16 +554,16 @@ def collect_telemetry(
     cache_hit_pct = round((total_cache / total_in) * 100, 1) if total_in > 0 else 0.0
     token_providers = [p["provider"] for p in providers if p["input_tokens"] > 0 or p["output_tokens"] > 0]
 
-    token_budget_status: str | None = None
+    tok_budget_status: str | None = None
     token_budget_pct: float | None = None
     if effective_budget_tokens is not None and effective_budget_tokens > 0:
         token_budget_pct = round((total_billable_tokens / effective_budget_tokens) * 100.0, 1)
         if total_billable_tokens >= effective_budget_tokens:
-            token_budget_status = "exceeded"
+            tok_budget_status = "exceeded"
         elif total_billable_tokens >= effective_budget_tokens * 0.8:
-            token_budget_status = "warning"
+            tok_budget_status = "warning"
         else:
-            token_budget_status = "ok"
+            tok_budget_status = "ok"
 
     roi_multiple: float | None = None
     if monthly_fee_usd and monthly_fee_usd > 0:
@@ -591,7 +592,7 @@ def collect_telemetry(
         "budget_status": budget_status,
         "budget_tokens": effective_budget_tokens,
         "token_budget_pct": token_budget_pct,
-        "token_budget_status": token_budget_status,
+        "token_budget_status": tok_budget_status,
         "monthly_fee_usd": monthly_fee_usd,
         "roi_multiple": roi_multiple,
     }

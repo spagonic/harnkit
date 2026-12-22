@@ -116,7 +116,7 @@ def pack_context(
     k1 = 1.5
     b = 0.75
     scored: list[tuple[float, dict[str, Any]]] = []
-    for c, dts, dlen in zip(chunks, doc_tokens, doc_lens):
+    for c, dts, dlen in zip(chunks, doc_tokens, doc_lens, strict=True):
         if not dts:
             continue
         tf = Counter(dts)
