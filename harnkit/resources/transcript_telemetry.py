@@ -14,13 +14,18 @@ import datetime as dt
 import json
 import os
 import sys
+import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 MAX_LINE_BYTES = 8 * 1024 * 1024
+MAX_PRICING_BYTES = 24 * 1024 * 1024
 DEFAULT_DAYS = 30
 KNOWN_SKILLS = ("harnkit", "ai-kit", "caveman", "team-memory-mcp", "team-memory")
 DEFAULT_EUR_RATE = 0.92
+LITELLM_PRICING_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 
 # Estimated blended USD rates per 1M tokens (override with --pricing-file or .harnkit/pricing.json)
 DEFAULT_PRICING_USD: dict[str, dict[str, float]] = {
@@ -97,9 +102,153 @@ def _file_matches_project(path: Path, matchers: list[str], extra_text: str = "")
     return False
 
 
-def load_pricing(pricing_file: Path | None = None, project: Path | None = None) -> tuple[dict[str, dict[str, float]], dict[str, Any]]:
+def default_pricing_cache_path(home: Path | None = None) -> Path:
+    base = (home or Path.home()).expanduser().resolve()
+    return base / ".harnkit" / "pricing-cache.json"
+
+
+def _add_model_usage(
+    stats: dict[str, Any],
+    model: Any,
+    in_tok: int,
+    out_tok: int,
+    cache_read: int = 0,
+    cache_write: int = 0,
+) -> None:
+    if not (in_tok or out_tok or cache_read or cache_write):
+        return
+    name = str(model or "").strip().lower()
+    if not name or len(name) > 120:
+        name = "_unknown"
+    by_m = stats.setdefault("by_model", {})
+    bucket = by_m.get(name)
+    if bucket is None:
+        bucket = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        by_m[name] = bucket
+    bucket["input_tokens"] += in_tok
+    bucket["output_tokens"] += out_tok
+    bucket["cache_read_tokens"] += cache_read
+    bucket["cache_creation_tokens"] += cache_write
+
+
+def _lookup_model_rates(
+    model_name: str,
+    model_prices: dict[str, dict[str, float]],
+    provider_rates: dict[str, float],
+) -> dict[str, float]:
+    key = (model_name or "").strip().lower()
+    if not key or key == "_unknown" or not model_prices:
+        return provider_rates
+    if key in model_prices:
+        return model_prices[key]
+    bare = key.rsplit("/", 1)[-1]
+    if bare in model_prices:
+        return model_prices[bare]
+    for cand, rates in model_prices.items():
+        if cand.endswith("/" + bare) or bare.startswith(cand):
+            return rates
+    return provider_rates
+
+
+def refresh_pricing_cache(
+    cache_path: Path | None = None,
+    url: str = LITELLM_PRICING_URL,
+    timeout: int = 15,
+) -> dict[str, Any]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("pricing URL must use https")
+    req = urllib.request.Request(url, headers={"User-Agent": "HARNKIT-Telemetry/1.0"})  # noqa: S310
+    with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:  # noqa: S310
+        raw = resp.read(MAX_PRICING_BYTES + 1)
+    if len(raw) > MAX_PRICING_BYTES:
+        raise ValueError("pricing catalog exceeds size limit")
+    catalog = json.loads(raw.decode("utf-8"))
+    if not isinstance(catalog, dict):
+        raise ValueError("invalid pricing catalog format")
+    models: dict[str, dict[str, float]] = {}
+    for m_name, entry in catalog.items():
+        if not isinstance(m_name, str) or not isinstance(entry, dict):
+            continue
+        if m_name.startswith("_") or m_name == "sample_spec":
+            continue
+        in_pt = entry.get("input_cost_per_token")
+        out_pt = entry.get("output_cost_per_token")
+        if in_pt is None and out_pt is None:
+            continue
+        try:
+            in_m = max(0.0, float(in_pt or 0.0) * 1_000_000.0)
+            out_m = max(0.0, float(out_pt or 0.0) * 1_000_000.0)
+            cr_raw = entry.get("cache_read_input_token_cost")
+            cw_raw = entry.get("cache_creation_input_token_cost")
+            cr_m = max(0.0, float(cr_raw) * 1_000_000.0) if cr_raw is not None else round(in_m * 0.25, 4)
+            cw_m = max(0.0, float(cw_raw) * 1_000_000.0) if cw_raw is not None else 0.0
+        except (TypeError, ValueError):
+            continue
+        models[m_name.strip().lower()] = {
+            "input": round(in_m, 4),
+            "output": round(out_m, 4),
+            "cache_read": round(cr_m, 4),
+            "cache_write": round(cw_m, 4),
+        }
+    if not models:
+        raise ValueError("no valid model prices found in catalog")
+    updated_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dest = (cache_path or default_pricing_cache_path()).expanduser().resolve()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "_meta": {
+            "source_url": url,
+            "updated_at": updated_at,
+            "models_count": len(models),
+        },
+        "models": models,
+    }
+    fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), prefix=".pricing-cache.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    return {
+        "ok": True,
+        "cache_path": str(dest),
+        "updated_at": updated_at,
+        "models_count": len(models),
+        "source_url": url,
+    }
+
+
+def load_pricing(
+    pricing_file: Path | None = None,
+    project: Path | None = None,
+    cache_path: Path | None = None,
+) -> tuple[dict[str, dict[str, float]], dict[str, Any]]:
     table = {k: dict(v) for k, v in DEFAULT_PRICING_USD.items()}
-    meta: dict[str, Any] = {"billing_mode": "api", "monthly_fee_usd": None, "monthly_token_quota": None}
+    meta: dict[str, Any] = {
+        "billing_mode": "api",
+        "monthly_fee_usd": None,
+        "monthly_token_quota": None,
+        "pricing_source": "default",
+        "pricing_updated_at": None,
+        "models": {},
+    }
+    # Load cached per-model catalog first (lowest override precedence above built-in default)
+    eff_cache = (cache_path or default_pricing_cache_path()).expanduser()
+    if eff_cache.is_file():
+        try:
+            c_raw = json.loads(eff_cache.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            c_raw = None
+        if isinstance(c_raw, dict) and isinstance(c_raw.get("models"), dict):
+            meta["models"] = c_raw["models"]
+            raw_c_meta = c_raw.get("_meta")
+            c_meta: dict[str, Any] = raw_c_meta if isinstance(raw_c_meta, dict) else {}
+            meta["pricing_source"] = "cache"
+            meta["pricing_updated_at"] = c_meta.get("updated_at")
     candidates: list[Path] = []
     if pricing_file is not None:
         candidates.append(pricing_file)
@@ -113,6 +262,7 @@ def load_pricing(pricing_file: Path | None = None, project: Path | None = None) 
         except (OSError, json.JSONDecodeError):
             continue
         if isinstance(raw, dict):
+            meta["pricing_source"] = "custom"
             maybe_meta = raw.get("_meta")
             raw_meta: dict[str, Any] = maybe_meta if isinstance(maybe_meta, dict) else {}
             bm = str(raw_meta.get("billing_mode") or raw.get("billing_mode") or "").strip().lower()
@@ -125,8 +275,16 @@ def load_pricing(pricing_file: Path | None = None, project: Path | None = None) 
                         meta[mkey] = max(0.0, float(mval))
                     except (TypeError, ValueError):
                         pass
+            if isinstance(raw.get("models"), dict):
+                merged = dict(meta["models"])
+                for mk, mv in raw["models"].items():
+                    if isinstance(mk, str) and isinstance(mv, dict):
+                        merged[mk.strip().lower()] = {
+                            k: max(0.0, float(mv.get(k, 0.0))) for k in ("input", "output", "cache_read", "cache_write")
+                        }
+                meta["models"] = merged
             for prov, rates in raw.items():
-                if prov.startswith("_") or prov in ("billing_mode", "monthly_fee_usd", "monthly_token_quota"):
+                if prov.startswith("_") or prov in ("billing_mode", "monthly_fee_usd", "monthly_token_quota", "models"):
                     continue
                 if not isinstance(rates, dict):
                     continue
@@ -160,7 +318,33 @@ def _load_budget_from_policy(project: Path | None) -> tuple[float | None, int | 
         return None, None
 
 
-def _compute_provider_cost(stats: dict[str, Any], rates: dict[str, float]) -> dict[str, float]:
+def _compute_provider_cost(
+    stats: dict[str, Any],
+    rates: dict[str, float],
+    model_prices: dict[str, dict[str, float]] | None = None,
+) -> dict[str, float]:
+    by_model = stats.get("by_model")
+    if isinstance(by_model, dict) and by_model and model_prices:
+        total_usd = 0.0
+        savings_usd = 0.0
+        for m_name, bucket in by_model.items():
+            if not isinstance(bucket, dict):
+                continue
+            m_rates = _lookup_model_rates(m_name, model_prices, rates)
+            in_tok = _safe_int(bucket.get("input_tokens"))
+            cache_read = _safe_int(bucket.get("cache_read_tokens"))
+            cache_write = _safe_int(bucket.get("cache_creation_tokens"))
+            out_tok = _safe_int(bucket.get("output_tokens"))
+            fresh_in = max(0, in_tok - cache_read)
+            total_usd += (fresh_in / 1_000_000.0) * m_rates.get("input", 0.0)
+            total_usd += (cache_read / 1_000_000.0) * m_rates.get("cache_read", 0.0)
+            total_usd += (cache_write / 1_000_000.0) * m_rates.get("cache_write", 0.0)
+            total_usd += (out_tok / 1_000_000.0) * m_rates.get("output", 0.0)
+            savings_usd += (cache_read / 1_000_000.0) * max(0.0, m_rates.get("input", 0.0) - m_rates.get("cache_read", 0.0))
+        return {
+            "estimated_cost_usd": round(total_usd, 4),
+            "cache_savings_usd": round(savings_usd, 4),
+        }
     in_tok = _safe_int(stats.get("input_tokens"))
     cache_read = _safe_int(stats.get("cache_read_tokens"))
     cache_write = _safe_int(stats.get("cache_creation_tokens"))
@@ -233,10 +417,16 @@ def _scan_claude(home: Path, cutoff_ts: float, matchers: list[str] | None = None
             if not isinstance(usage, dict) and isinstance(rec.get("message"), dict):
                 usage = rec["message"].get("usage")
             if isinstance(usage, dict):
-                stats["input_tokens"] += _safe_int(usage.get("input_tokens"))
-                stats["output_tokens"] += _safe_int(usage.get("output_tokens"))
-                stats["cache_read_tokens"] += _safe_int(usage.get("cache_read_input_tokens"))
-                stats["cache_creation_tokens"] += _safe_int(usage.get("cache_creation_input_tokens"))
+                in_t = _safe_int(usage.get("input_tokens"))
+                out_t = _safe_int(usage.get("output_tokens"))
+                cr_t = _safe_int(usage.get("cache_read_input_tokens"))
+                cw_t = _safe_int(usage.get("cache_creation_input_tokens"))
+                stats["input_tokens"] += in_t
+                stats["output_tokens"] += out_t
+                stats["cache_read_tokens"] += cr_t
+                stats["cache_creation_tokens"] += cw_t
+                m_name = (rec.get("message") or {}).get("model") if isinstance(rec.get("message"), dict) else rec.get("model")
+                _add_model_usage(stats, m_name, in_t, out_t, cr_t, cw_t)
             msg = rec.get("message")
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, list):
@@ -283,9 +473,13 @@ def _scan_codex(home: Path, cutoff_ts: float, matchers: list[str] | None = None)
                 info_obj = payload["info"]
                 tu = info_obj.get("last_token_usage") or {}
                 if isinstance(tu, dict):
-                    stats["input_tokens"] += _safe_int(tu.get("input_tokens"))
-                    stats["output_tokens"] += _safe_int(tu.get("output_tokens"))
-                    stats["cache_read_tokens"] += _safe_int(tu.get("cached_input_tokens"))
+                    in_t = _safe_int(tu.get("input_tokens"))
+                    out_t = _safe_int(tu.get("output_tokens"))
+                    cr_t = _safe_int(tu.get("cached_input_tokens"))
+                    stats["input_tokens"] += in_t
+                    stats["output_tokens"] += out_t
+                    stats["cache_read_tokens"] += cr_t
+                    _add_model_usage(stats, payload.get("model") or info_obj.get("model"), in_t, out_t, cr_t)
     return stats
 
 
@@ -353,10 +547,14 @@ def _scan_copilot(home: Path, cutoff_ts: float, matchers: list[str] | None = Non
                 if usage:
                     in_t = _safe_int(usage.get("inputTokens"))
                     cr_t = _safe_int(usage.get("cacheReadTokens"))
-                    stats["input_tokens"] += (in_t + cr_t) if cr_t > in_t else in_t
-                    stats["output_tokens"] += _safe_int(usage.get("outputTokens"))
+                    eff_in = (in_t + cr_t) if cr_t > in_t else in_t
+                    out_t = _safe_int(usage.get("outputTokens"))
+                    cw_t = _safe_int(usage.get("cacheWriteTokens"))
+                    stats["input_tokens"] += eff_in
+                    stats["output_tokens"] += out_t
                     stats["cache_read_tokens"] += cr_t
-                    stats["cache_creation_tokens"] += _safe_int(usage.get("cacheWriteTokens"))
+                    stats["cache_creation_tokens"] += cw_t
+                    _add_model_usage(stats, data_c.get("model") or usage.get("model"), eff_in, out_t, cr_t, cw_t)
     return stats
 
 
@@ -388,9 +586,11 @@ def _scan_antigravity(home: Path, cutoff_ts: float, matchers: list[str] | None =
                     continue
                 fresh_in = _safe_int(rec.get("input_tokens"))
                 cached_in = _safe_int(rec.get("cache_read_tokens"))
+                out_t = _safe_int(rec.get("output_tokens"))
                 stats["input_tokens"] += fresh_in + cached_in
-                stats["output_tokens"] += _safe_int(rec.get("output_tokens"))
+                stats["output_tokens"] += out_t
                 stats["cache_read_tokens"] += cached_in
+                _add_model_usage(stats, rec.get("model"), fresh_in + cached_in, out_t, cached_in)
                 tcs = rec.get("tool_calls")
                 if isinstance(tcs, list):
                     stats["tool_calls"] += len(tcs)
@@ -482,6 +682,7 @@ def collect_telemetry(
     days: int = DEFAULT_DAYS,
     project: Path | str | None = None,
     pricing_file: Path | None = None,
+    pricing_cache: Path | None = None,
     eur_rate: float = DEFAULT_EUR_RATE,
     budget_usd: float | None = None,
     budget_tokens: int | None = None,
@@ -491,7 +692,9 @@ def collect_telemetry(
     home = (home_dir or Path.home()).expanduser().resolve()
     proj_path = Path(project).expanduser().resolve() if project else None
     matchers = _build_project_matchers(project) if project else []
-    pricing, meta = load_pricing(pricing_file=pricing_file, project=proj_path)
+    pricing, meta = load_pricing(pricing_file=pricing_file, project=proj_path, cache_path=pricing_cache)
+    raw_models = meta.get("models")
+    model_prices: dict[str, dict[str, float]] = raw_models if isinstance(raw_models, dict) else {}
     effective_mode = (billing_mode or meta.get("billing_mode") or "api").lower()
     if effective_mode not in ("api", "subscription", "hybrid"):
         effective_mode = "api"
@@ -523,7 +726,7 @@ def collect_telemetry(
             or p["output_tokens"] > 0
         )
         p["cache_hit_pct"] = round((c_tok / in_tok) * 100, 1) if in_tok > 0 else None
-        cost_info = _compute_provider_cost(p, pricing.get(p["provider"], {}))
+        cost_info = _compute_provider_cost(p, pricing.get(p["provider"], {}), model_prices=model_prices)
         p["estimated_cost_usd"] = cost_info["estimated_cost_usd"]
         p["estimated_cost_eur"] = round(cost_info["estimated_cost_usd"] * eff_eur_rate, 4)
         p["cache_savings_usd"] = cost_info["cache_savings_usd"]
@@ -608,7 +811,10 @@ def collect_telemetry(
         "project_filter": str(proj_path) if proj_path else None,
         "billing_mode": effective_mode,
         "eur_rate": eff_eur_rate,
-        "pricing_note": "Estimated blended USD rates per 1M tokens; override via --pricing-file or .harnkit/pricing.json",
+        "pricing_source": meta.get("pricing_source", "default"),
+        "pricing_updated_at": meta.get("pricing_updated_at"),
+        "models_count": len(model_prices),
+        "pricing_note": "Per-model rates from cache/custom override when available; fallback blended USD/1M via DEFAULT_PRICING_USD",
         "totals": totals,
         "skills": skill_totals,
         "providers": providers,
@@ -655,12 +861,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS, help="Rolling window in days (default: 30)")
     parser.add_argument("--project", default="", help="Filter transcripts matching this project path")
     parser.add_argument("--pricing-file", default="", help="JSON file overriding per-provider USD/1M token rates")
+    parser.add_argument("--pricing-cache", default="", help="Override cached model pricing JSON path (~/.harnkit/pricing-cache.json)")
+    parser.add_argument("--update-pricing", action="store_true", help="Fetch latest public model prices into local cache and exit")
     parser.add_argument("--eur-rate", type=float, default=DEFAULT_EUR_RATE, help="USD to EUR conversion rate")
     parser.add_argument("--budget-usd", type=float, default=None, help="Optional budget threshold in USD")
     parser.add_argument("--budget-tokens", type=int, default=None, help="Optional fresh+output token quota threshold")
     parser.add_argument("--billing-mode", choices=("api", "subscription", "hybrid"), default=None, help="Display mode (api|subscription|hybrid)")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args(argv)
+
+    pricing_cache = Path(args.pricing_cache) if args.pricing_cache else None
+    if args.update_pricing:
+        res = refresh_pricing_cache(cache_path=pricing_cache)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
 
     home = Path(args.home) if args.home else None
     project = Path(args.project) if args.project else None
@@ -670,6 +884,7 @@ def main(argv: list[str] | None = None) -> int:
         days=args.days,
         project=project,
         pricing_file=pricing_file,
+        pricing_cache=pricing_cache,
         eur_rate=args.eur_rate,
         budget_usd=args.budget_usd,
         budget_tokens=args.budget_tokens,

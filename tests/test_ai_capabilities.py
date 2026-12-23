@@ -486,6 +486,11 @@ class TestObservabilityWebTelemetry(unittest.TestCase):
             self.assertIn("hasTok", html_out)
             self.assertIn("Math.round((provMatch.cache_read_tokens / provMatch.input_tokens) * 1000) / 10", html_out)
             self.assertIn("(p.input_tokens || 0) > 0 || (p.output_tokens || 0) > 0", html_out)
+            # Verify telemetry loading spinner, race guard, and visible error state
+            self.assertIn('id="tel-status"', html_out)
+            self.assertIn("TEL_REQ_ID", html_out)
+            self.assertIn("is-loading", html_out)
+            self.assertIn("setTelStatus", html_out)
             # Ensure handle_get never loaded the obsolete legacy ai-kit module
             self.assertIn("cache_savings_usd", payload["totals"])
             self.assertEqual(payload["billing_mode"], "api")
@@ -548,6 +553,71 @@ class TestObservabilityWebTelemetry(unittest.TestCase):
             c_gc, p_gc = observability_web.handle_post("/api/ai/guard/check", {"cmd": "git push --force"}, ctx)
             self.assertEqual(c_gc, 200)
             self.assertEqual(p_gc["decision"], "block")
+
+    def test_dynamic_pricing_cache_and_per_model_cost(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_file = root / ".harnkit" / "pricing-cache.json"
+
+            # Reject non-https URLs
+            with self.assertRaises(ValueError):
+                transcript_telemetry.refresh_pricing_cache(cache_path=cache_file, url="http://example.com/p.json")
+
+            fake_catalog = json.dumps({
+                "gpt-4.1-mini": {
+                    "input_cost_per_token": 0.4e-6,
+                    "output_cost_per_token": 1.6e-6,
+                    "cache_read_input_token_cost": 0.1e-6,
+                },
+                "sample_spec": {"input_cost_per_token": 9.9},
+            }).encode("utf-8")
+
+            class _FakeResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_a):
+                    return False
+
+                def read(self, _n=-1):
+                    return fake_catalog
+
+            with mock.patch.object(transcript_telemetry.urllib.request, "urlopen", return_value=_FakeResp()):
+                res = transcript_telemetry.refresh_pricing_cache(cache_path=cache_file)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["models_count"], 1)
+            self.assertTrue(cache_file.is_file())
+
+            # Fake copilot session with model field: 1M fresh in, 1M cache read, 1M out
+            sess_dir = root / ".copilot" / "session-state" / "s1"
+            sess_dir.mkdir(parents=True)
+            (sess_dir / "events.jsonl").write_text(
+                json.dumps({
+                    "type": "session.usage_record",
+                    "data": {
+                        "model": "gpt-4.1-mini",
+                        "usage": {"inputTokens": 2_000_000, "cacheReadTokens": 1_000_000, "outputTokens": 1_000_000},
+                    },
+                }) + "\n",
+                encoding="utf-8",
+            )
+            tel = transcript_telemetry.collect_telemetry(home_dir=root, days=30, pricing_cache=cache_file)
+            self.assertEqual(tel["pricing_source"], "cache")
+            self.assertEqual(tel["models_count"], 1)
+            # 1M * 0.40 + 1M * 0.10 + 1M * 1.60 = 2.10 USD (much lower than blended copilot default)
+            self.assertAlmostEqual(tel["totals"]["estimated_cost_usd"], 2.10, places=2)
+
+            # UI button and POST endpoint
+            html_out = observability_web.render_html([], lang="it", file_count=0, total_bytes=0, retention_days=7)
+            self.assertIn('id="btn-upd-pricing"', html_out)
+            self.assertIn("updatePricing()", html_out)
+            ctx = {"obs_target": root, "project_root": root, "retention_days": 7}
+            with mock.patch.object(transcript_telemetry, "refresh_pricing_cache", return_value={"ok": True, "models_count": 42}):
+                st, body = observability_web.handle_post("/api/telemetry/update-pricing", {}, ctx)
+            self.assertEqual(st, 200)
+            self.assertEqual(body["models_count"], 42)
 
 
 if __name__ == "__main__":

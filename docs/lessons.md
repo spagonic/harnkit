@@ -136,3 +136,10 @@ Registro condiviso di bug non ovvi, problemi di ambiente, limitazioni di libreri
 - **Fix:** Removed legacy duplicates by migrating `AI-KIT` itself to `.harnkit/`, enabled `parallel = true` + `patch = ["subprocess"]` in `pyproject.toml`, pointed tests at `harnkit/resources/`, and isolated `HARNKIT_PROJECTS_FILE` in `test_08` (stopped leaking temp paths into `~/.harnkit-projects.json`).
 - **Result:** Real verified coverage climbed **28% → 72%** (`43/43` tests passing; `ruff` `E9,F,B,S` and `pyright` at `0 errors`).
 - **Prevention:** Always isolate global user state (`HARNKIT_PROJECTS_FILE`, `AI_KIT_LOG_FILE`) in E2E tests and run `python harnkit/scripts/ai_kit.py --version` / `help` to verify CLI branding & version visibility.
+
+### [2026-12-23] `overflow: hidden` su `<table>` rompe `position: sticky` & precedenza `.harnkit/scripts/` in test locale
+- **Autore**: Carlo S.
+- **Area**: `harnkit/resources/backup_web.py` / `observability_web.py` / `ltm_web.py` / `harnkit_ui.py`
+- **Sintomo**: Intestazioni tabella non sticky durante lo scroll; lanciando `python harnkit/resources/harnkit_ui.py` dentro il repo stesso compariva la vecchia UI senza il bottone `Aggiorna tariffe`.
+- **Causa radice**: (1) `overflow: hidden` su `<table>` impedisce a `position: sticky` di ancorarsi allo scrolling del `.table-wrapper`; (2) `harnkit_ui.py` carica `project_root/.harnkit/scripts/` prima di `here` (`harnkit/resources/`).
+- **Soluzione / Workaround**: Rimosso `overflow: hidden` da `<table>`, applicato `position: sticky; top: 0; z-index: 2` direttamente su `<th>` con sfondo opaco (+ ordinamento colonne cliccabile); sincronizzare sempre le copie dogfooding `.harnkit/scripts/` e `.harnkit/ltm/bin/` quando si testa localmente.

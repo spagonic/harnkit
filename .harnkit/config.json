@@ -30,7 +30,7 @@
   "migrate_hybrid": true,
   "cleanup_legacy": false,
   "disabled_directives": [],
-  "ai_kit_version": "1.4.5",
+  "ai_kit_version": "1.4.7",
   "resource_hashes": {
     ".harnkit/ltm/bin/ltm.py": "930695ce7dd32f8c",
     ".harnkit/ltm/bin/ltm_web.py": "39253e5fd40118a5",

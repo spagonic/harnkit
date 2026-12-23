@@ -85,6 +85,20 @@ SHELL_TEMPLATE = r"""<!doctype html>
   }
   .open-btn:hover { background: rgba(56,189,248,.22); }
   iframe#panel-frame { width: 100%; height: 100%; border: 0; display: none; background: var(--bg); }
+  .spinner {
+    width: 30px; height: 30px; border: 3px solid rgba(56, 189, 248, .2);
+    border-top-color: var(--accent); border-radius: 50%;
+    animation: hk-spin .8s linear infinite; flex-shrink: 0;
+  }
+  .spinner.sm { width: 16px; height: 16px; border-width: 2px; }
+  @keyframes hk-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--accent); } }
+  .panel-loader {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    background: var(--bg); color: var(--muted); font-size: 13px; z-index: 10;
+  }
+  .ov-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; padding: 18px 0; grid-column: 1 / -1; }
 </style>
 </head>
 <body>
@@ -106,6 +120,10 @@ SHELL_TEMPLATE = r"""<!doctype html>
     <p class="sub" id="ov-sub"></p>
     <div class="grid" id="ov-grid"></div>
   </section>
+  <div id="panel-loader" class="panel-loader" role="status" aria-live="polite" style="display:none">
+    <div class="spinner" aria-hidden="true"></div>
+    <span id="panel-loader-txt"></span>
+  </div>
   <iframe id="panel-frame" title="HARNKIT Panel"></iframe>
 </main>
 <script>
@@ -116,13 +134,25 @@ const T = LANG === 'it' ? {
   title: 'Panoramica Sistema', sub: 'Server locale unificato su 127.0.0.1',
   open: 'Apri pannello', unavail: 'Non disponibile', ready: 'Attivo',
   ltm: 'Memoria Locale (LTM)', backup: 'Backup', obs: 'Observability & Log', team: 'Team Docs (Git)',
+  loadingPanel: 'Caricamento pannello…', loadingOverview: 'Caricamento panoramica…',
 } : {
   title: 'System Overview', sub: 'Unified local server bound to 127.0.0.1',
   open: 'Open panel', unavail: 'Unavailable', ready: 'Ready',
   ltm: 'Local Memory (LTM)', backup: 'Backups', obs: 'Observability & Logs', team: 'Team Docs (Git)',
+  loadingPanel: 'Loading panel…', loadingOverview: 'Loading overview…',
 };
 document.getElementById('ov-title').textContent = T.title;
 document.getElementById('ov-sub').textContent = T.sub;
+document.getElementById('panel-loader-txt').textContent = T.loadingPanel;
+
+const _frameEl = document.getElementById('panel-frame');
+const _loaderEl = document.getElementById('panel-loader');
+_frameEl.addEventListener('load', () => {
+  if (_frameEl.dataset.loaded) {
+    _loaderEl.style.display = 'none';
+    if (activeTab !== 'overview') _frameEl.style.display = 'block';
+  }
+});
 
 let activeTab = INIT_TAB;
 function switchTab(tab) {
@@ -131,18 +161,24 @@ function switchTab(tab) {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
   const ov = document.getElementById('overview-pane');
-  const frame = document.getElementById('panel-frame');
+  const frame = _frameEl;
+  const loader = _loaderEl;
   if (tab === 'overview') {
     ov.style.display = 'block';
     frame.style.display = 'none';
+    loader.style.display = 'none';
     loadOverview();
   } else {
     ov.style.display = 'none';
-    frame.style.display = 'block';
     const targetSrc = '/panel/' + encodeURIComponent(tab);
     if (frame.dataset.loaded !== tab) {
+      frame.style.display = 'none';
+      loader.style.display = 'flex';
       frame.src = targetSrc;
       frame.dataset.loaded = tab;
+    } else {
+      loader.style.display = 'none';
+      frame.style.display = 'block';
     }
   }
 }
@@ -182,6 +218,19 @@ function renderOverview(data) {
 
 async function loadOverview() {
   if (STATIC_OV) { renderOverview(STATIC_OV); return; }
+  const grid = document.getElementById('ov-grid');
+  if (!grid.children.length) {
+    const wait = document.createElement('div');
+    wait.className = 'ov-loading';
+    wait.setAttribute('role', 'status');
+    const sp = document.createElement('span');
+    sp.className = 'spinner sm';
+    sp.setAttribute('aria-hidden', 'true');
+    const tx = document.createElement('span');
+    tx.textContent = T.loadingOverview;
+    wait.append(sp, tx);
+    grid.replaceChildren(wait);
+  }
   try {
     const res = await fetch('/api/overview');
     if (res.ok) renderOverview(await res.json());
@@ -474,10 +523,12 @@ def render_shell(ctx: dict[str, Any], init_tab: str = "overview", static_overvie
     )
 
 
-def _send_bytes(handler: BaseHTTPRequestHandler, status: int, content_type: str, raw: bytes) -> None:
+def _send_bytes(handler: BaseHTTPRequestHandler, status: int, content_type: str, raw: bytes, no_store: bool = False) -> None:
     handler.send_response(status)
     handler.send_header("Content-Type", content_type)
     handler.send_header("Content-Length", str(len(raw)))
+    if no_store:
+        handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("X-Frame-Options", "SAMEORIGIN")
     handler.send_header("Referrer-Policy", "no-referrer")
@@ -486,7 +537,7 @@ def _send_bytes(handler: BaseHTTPRequestHandler, status: int, content_type: str,
 
 
 def _send_json(handler: BaseHTTPRequestHandler, status: int, data: Any) -> None:
-    _send_bytes(handler, status, "application/json; charset=utf-8", json.dumps(data, ensure_ascii=False).encode("utf-8"))
+    _send_bytes(handler, status, "application/json; charset=utf-8", json.dumps(data, ensure_ascii=False).encode("utf-8"), no_store=True)
 
 
 def _send_html(handler: BaseHTTPRequestHandler, page: str, status: int = 200) -> None:

@@ -173,7 +173,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   .sb-sep { border-top:1px solid var(--border); margin:4px 0; }
   main { flex:1; min-inline-size:0; padding:20px 24px; }
   .table-wrapper { overflow:auto; max-inline-size:100%; max-block-size:calc(100dvh - 140px); border:1px solid var(--border); border-radius:8px; background:var(--panel); }
-  thead { position:sticky; inset-block-start:0; z-index:1; }
+  thead { position:sticky; top:0; z-index:2; }
   .toolbar { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; align-items:center; justify-content:space-between; }
   .toolbar-grp { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   input, select, button { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 12px; font-size:13px; }
@@ -182,9 +182,14 @@ HTML_TEMPLATE = r"""<!doctype html>
   button:hover { border-color:var(--accent); }
   button.danger { background:#7f1d1d; border-color:var(--err); }
   @media (max-width:860px) { aside.sidebar { position:fixed; left:0; z-index:30; box-shadow:4px 0 24px rgba(0,0,0,.5); } }
-  table { width:100%; border-collapse:collapse; background:var(--panel); border-radius:8px; overflow:hidden; border:1px solid var(--border); }
+  table { width:100%; border-collapse:collapse; background:var(--panel); }
   th, td { padding:9px 12px; text-align:left; border-bottom:1px solid var(--border); font-size:13px; }
-  th { background:#162032; color:var(--muted); }
+  th { position:sticky; top:0; z-index:2; background:#162032; color:var(--muted); white-space:nowrap; }
+  th.sortable { cursor:pointer; user-select:none; }
+  th.sortable:hover { color:var(--text); }
+  th.sortable.active { color:var(--accent); }
+  .sort-ind { display:inline-block; margin-left:5px; font-size:10px; opacity:.55; }
+  th.sortable.active .sort-ind { opacity:1; }
   tr:hover td { background:#263349; }
   .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; }
   .b-ok { background:#065f46; color:#6ee7b7; }
@@ -212,6 +217,14 @@ HTML_TEMPLATE = r"""<!doctype html>
   .bar-track { height:8px; background:#1e293b; border-radius:999px; overflow:hidden; }
   .bar-fill { height:100%; border-radius:999px; background:linear-gradient(90deg,#38bdf8,#10b981); transition:width .3s ease; }
   .bar-fill.violet { background:linear-gradient(90deg,#8b5cf6,#38bdf8); }
+  .spinner { display:inline-block; width:14px; height:14px; border:2px solid rgba(56,189,248,.22); border-top-color:var(--accent); border-radius:50%; animation:obs-spin .75s linear infinite; vertical-align:middle; }
+  @keyframes obs-spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation:none; border-top-color:var(--accent); } }
+  .tel-title-wrap { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .tel-status { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); min-height:18px; }
+  .tel-status.err { color:#fca5a5; }
+  .tel-panel.is-loading .tel-kpis, .tel-panel.is-loading .tel-charts { opacity:.42; pointer-events:none; transition:opacity .15s ease; }
+  .tel-loading-box { grid-column:1 / -1; display:flex; align-items:center; gap:10px; padding:14px 12px; border:1px dashed var(--border); border-radius:8px; background:#0b1220; color:var(--muted); font-size:13px; }
 </style>
 </head>
 <body>
@@ -272,7 +285,10 @@ HTML_TEMPLATE = r"""<!doctype html>
     </div>
     <section id="telemetry-panel" class="tel-panel" aria-label="Harness Telemetry">
       <div class="tel-head">
-        <h2 id="tel-title">Harness Telemetry (Real Transcripts)</h2>
+        <div class="tel-title-wrap">
+          <h2 id="tel-title">Harness Telemetry (Real Transcripts)</h2>
+          <span id="tel-status" class="tel-status" role="status" aria-live="polite"></span>
+        </div>
         <div class="toolbar-grp">
           <select id="tel-scope" onchange="loadTelemetry()" aria-label="Project scope">
             <option value="all" selected>All Projects</option>
@@ -290,6 +306,7 @@ HTML_TEMPLATE = r"""<!doctype html>
             <option value="30" selected>30d</option>
             <option value="90">90d</option>
           </select>
+          <button id="btn-upd-pricing" onclick="updatePricing()" title="Fetch latest public model rates into local cache">Update rates</button>
         </div>
       </div>
       <div class="tel-kpis" id="tel-kpis"></div>
@@ -334,11 +351,11 @@ HTML_TEMPLATE = r"""<!doctype html>
     <thead>
       <tr>
         <th><input type="checkbox" onchange="toggleAll(this.checked)" /></th>
-        <th>Timestamp</th>
-        <th>Script</th>
-        <th>Status</th>
-        <th>Duration</th>
-        <th>Project / Args</th>
+        <th class="sortable active" data-sort="timestamp" onclick="toggleSort('timestamp')">Timestamp<span class="sort-ind">▼</span></th>
+        <th class="sortable" data-sort="script" onclick="toggleSort('script')">Script<span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="status" onclick="toggleSort('status')">Status<span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="duration_ms" onclick="toggleSort('duration_ms')">Duration<span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="project" onclick="toggleSort('project')">Project / Args<span class="sort-ind">⇅</span></th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -365,6 +382,8 @@ if (LANG === 'it') {
   document.getElementById('btn-del').textContent = 'Elimina selezionati';
   document.getElementById('btn-purge').textContent = 'Purge >Ng';
   document.getElementById('btn-clr').textContent = 'Svuota log';
+  const _upBtn = document.getElementById('btn-upd-pricing');
+  if (_upBtn) _upBtn.textContent = 'Aggiorna tariffe';
 }
 function toggleSidebar() {
   const collapsed = document.body.classList.toggle('sb-collapsed');
@@ -380,7 +399,25 @@ function resetFilters() {
 let LOGS = INIT.logs || [];
 let FILE_COUNT = INIT.file_count || 0;
 let TOTAL_BYTES = INIT.total_bytes || 0;
+let SORT_KEY = 'timestamp';
+let SORT_DIR = 'desc';
 const SELECTED = new Set();
+
+function toggleSort(key) {
+  if (SORT_KEY === key) SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+  else { SORT_KEY = key; SORT_DIR = (key === 'timestamp' || key === 'duration_ms') ? 'desc' : 'asc'; }
+  render();
+}
+function updateSortHeaders() {
+  document.querySelectorAll('th.sortable[data-sort]').forEach(th => {
+    const k = th.getAttribute('data-sort');
+    const active = k === SORT_KEY;
+    th.classList.toggle('active', active);
+    th.setAttribute('aria-sort', active ? (SORT_DIR === 'asc' ? 'ascending' : 'descending') : 'none');
+    const ind = th.querySelector('.sort-ind');
+    if (ind) ind.textContent = active ? (SORT_DIR === 'asc' ? '▲' : '▼') : '⇅';
+  });
+}
 
 function fmtBytes(n) {
   const units = ['B','KB','MB','GB'];
@@ -406,13 +443,21 @@ function filtered() {
   const st = document.getElementById('status').value;
   const sc = document.getElementById('scriptFilter').value;
   const pr = document.getElementById('projectFilter').value;
-  return LOGS.filter(l => {
+  const out = LOGS.filter(l => {
     if (st !== 'all' && l.status !== st) return false;
     if (sc !== 'all' && l.script !== sc) return false;
     if (pr !== 'all' && l.project !== pr) return false;
     if (!q) return true;
     return [l.script, l.project, (l.argv||[]).join(' '), l.error || '', l.timestamp, l._file || ''].join(' ').toLowerCase().includes(q);
   });
+  const dir = SORT_DIR === 'asc' ? 1 : -1;
+  out.sort((a, b) => {
+    const av = a[SORT_KEY];
+    const bv = b[SORT_KEY];
+    if (SORT_KEY === 'duration_ms') return ((Number(av) || 0) - (Number(bv) || 0)) * dir;
+    return String(av || '').localeCompare(String(bv || ''), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+  });
+  return out;
 }
 const MAX_RENDER_ROWS = 200;
 document.getElementById('rows').addEventListener('change', (ev) => {
@@ -422,6 +467,7 @@ document.getElementById('rows').addEventListener('change', (ev) => {
   }
 });
 function render() {
+  updateSortHeaders();
   const list = filtered();
   const shown = list.slice(0, MAX_RENDER_ROWS);
   document.getElementById('rows').innerHTML = shown.map(l => {
@@ -487,13 +533,71 @@ populateFilters();
 render();
 function fmtNum(n) { return Number(n || 0).toLocaleString(); }
 let TEL_DATA = null;
+let TEL_REQ_ID = 0;
+function setTelStatus(msg, kind) {
+  const el = document.getElementById('tel-status');
+  if (!el) return;
+  el.className = 'tel-status' + (kind === 'err' ? ' err' : '');
+  if (!msg) { el.innerHTML = ''; return; }
+  const spin = kind === 'loading' ? '<span class="spinner" aria-hidden="true"></span>' : '';
+  el.innerHTML = `${spin}<span>${esc(msg)}</span>`;
+}
+function updatePricing() {
+  const btn = document.getElementById('btn-upd-pricing');
+  const panel = document.getElementById('telemetry-panel');
+  if (btn) btn.disabled = true;
+  if (panel) panel.classList.add('is-loading');
+  setTelStatus(LANG === 'it' ? 'Aggiornamento tariffe…' : 'Updating rates…', 'loading');
+  fetch('/api/telemetry/update-pricing', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }).then(async r => {
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.ok) throw new Error((d && d.error) ? d.error : `HTTP ${r.status}`);
+    return d;
+  }).then(d => {
+    if (btn) btn.disabled = false;
+    const msg = LANG === 'it'
+      ? `Tariffe aggiornate (${fmtNum(d.models_count || 0)} modelli)`
+      : `Rates updated (${fmtNum(d.models_count || 0)} models)`;
+    setTelStatus(msg, 'ok');
+    loadTelemetry();
+  }).catch(err => {
+    if (btn) btn.disabled = false;
+    if (panel) panel.classList.remove('is-loading');
+    const prefix = LANG === 'it' ? 'Errore tariffe: ' : 'Rates error: ';
+    setTelStatus(prefix + String(err && err.message ? err.message : err), 'err');
+  });
+}
 function loadTelemetry(daysArg) {
+  const reqId = ++TEL_REQ_ID;
+  const panel = document.getElementById('telemetry-panel');
+  const kpis = document.getElementById('tel-kpis');
   const days = daysArg || (document.getElementById('tel-days') ? document.getElementById('tel-days').value : 30);
   const scope = document.getElementById('tel-scope') ? document.getElementById('tel-scope').value : 'all';
   const mode = document.getElementById('tel-mode') ? document.getElementById('tel-mode').value : 'api';
+  const loadingMsg = LANG === 'it' ? `Caricamento (${days}g)…` : `Loading (${days}d)…`;
+  if (panel) panel.classList.add('is-loading');
+  setTelStatus(loadingMsg, 'loading');
+  if (!TEL_DATA && kpis) {
+    kpis.innerHTML = `<div class="tel-loading-box"><span class="spinner" aria-hidden="true"></span><span>${esc(loadingMsg)}</span></div>`;
+  }
   const url = `/api/telemetry?days=${encodeURIComponent(days)}&scope=${encodeURIComponent(scope)}&billing_mode=${encodeURIComponent(mode)}`;
-  fetch(url).then(r => r.json()).then(t => {
-    if (!t || !t.totals) return;
+  fetch(url).then(async r => {
+    const t = await r.json().catch(() => null);
+    if (!r.ok) {
+      throw new Error((t && t.error) ? t.error : `HTTP ${r.status}`);
+    }
+    return t;
+  }).then(t => {
+    if (reqId !== TEL_REQ_ID) return;
+    if (panel) panel.classList.remove('is-loading');
+    if (!t || !t.totals) {
+      setTelStatus(LANG === 'it' ? 'Risposta telemetria non valida' : 'Invalid telemetry response', 'err');
+      return;
+    }
+    setTelStatus('', '');
     TEL_DATA = t;
     const sel = document.getElementById('tel-provider');
     const prev = sel.value;
@@ -502,7 +606,12 @@ function loadTelemetry(daysArg) {
     sel.innerHTML = `<option value="">${allLbl}</option>` + provs.map(p => `<option value="${esc(p.provider)}">${esc(p.provider)} (${fmtNum(p.sessions)})</option>`).join('');
     if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
     renderTelemetry();
-  }).catch(() => {});
+  }).catch(err => {
+    if (reqId !== TEL_REQ_ID) return;
+    if (panel) panel.classList.remove('is-loading');
+    const prefix = LANG === 'it' ? 'Errore telemetria: ' : 'Telemetry error: ';
+    setTelStatus(prefix + String(err && err.message ? err.message : err), 'err');
+  });
 }
 function renderTelemetry() {
   const t = TEL_DATA;
@@ -534,12 +643,15 @@ function renderTelemetry() {
   const estUsd = Number(tot.estimated_cost_usd || 0).toFixed(2);
   const estEur = Number(tot.estimated_cost_eur || 0).toFixed(2);
   const savUsd = Number(tot.cache_savings_usd || 0).toFixed(2);
+  const pSrc = t.pricing_source || 'default';
+  const pDate = t.pricing_updated_at ? String(t.pricing_updated_at).slice(0, 10) : '';
+  const rateHint = pSrc === 'cache' && pDate ? `cache ${pDate}` : pSrc;
   const noTokMsg = LANG === 'it' ? 'token API non loggati localmente' : 'API tokens not logged locally';
   document.getElementById('tel-kpis').innerHTML = `
     <div class="tel-kpi"><span>Sessions</span><b>${fmtNum(tot.sessions)}</b></div>
     <div class="tel-kpi"><span>Tool Calls</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
     <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} fresh · src: ${esc(tokSrc)}</div></div>
-    <div class="tel-kpi"><span>${costTitle}</span><b>$${estUsd} <small style="font-size:11px;color:var(--muted)">(€${estEur})</small></b><div class="kpi-sub">Cache savings: $${savUsd}</div></div>
+    <div class="tel-kpi"><span>${costTitle}</span><b>$${estUsd} <small style="font-size:11px;color:var(--muted)">(€${estEur})</small></b><div class="kpi-sub">Cache savings: $${savUsd} · rates: ${esc(rateHint)}</div></div>
     <div class="tel-kpi highlight">
       <span>Prompt Cache Hit</span>
       <b>${hitPct}%</b>
@@ -861,6 +973,12 @@ def handle_post(path: str, body: dict[str, Any], ctx: dict[str, Any]) -> tuple[i
     target: Path = ctx["obs_target"]
     project_root = Path(ctx.get("project_root") or Path.cwd()).resolve()
     retention_days: int = int(ctx.get("retention_days", 7))
+    if path == "/api/telemetry/update-pricing":
+        try:
+            transcript_telemetry = _import_resource_mod("transcript_telemetry")
+            return 200, transcript_telemetry.refresh_pricing_cache()
+        except Exception as exc:
+            return 502, {"ok": False, "error": str(exc)}
     if path == "/api/ai/drift/fix":
         try:
             context_pack = _import_resource_mod("context_pack")

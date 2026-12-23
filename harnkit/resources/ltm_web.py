@@ -48,7 +48,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .f-group input, .f-group select { inline-size: 100%; }
   main { flex: 1; min-inline-size: 0; padding: 20px; display: grid; gap: 16px; align-content: start; }
   .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: 520px; border: 1px solid var(--border); border-radius: 8px; }
-  thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
+  thead { position: sticky; top: 0; z-index: 2; background: var(--panel); }
   @media (max-width: 860px) { aside.sidebar { position: fixed; left: 0; z-index: 30; box-shadow: 4px 0 24px rgba(0,0,0,.5); } }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
@@ -74,7 +74,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .tab.active { color: #fff; border-color: var(--accent); background: rgba(56,189,248,.14); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+  th { position: sticky; top: 0; z-index: 2; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; white-space: nowrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--text); }
+  th.sortable.active { color: var(--accent); }
+  .sort-ind { display: inline-block; margin-left: 5px; font-size: 10px; opacity: .55; }
+  th.sortable.active .sort-ind { opacity: 1; }
   tr:hover td { background: rgba(255,255,255,.02); }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
   .pill { display: inline-block; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); font-size: 11px; margin: 2px 4px 2px 0; }
@@ -133,10 +138,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <thead>
           <tr>
             <th style="width:32px;"></th>
-            <th style="width:120px;">ID</th>
-            <th style="width:170px;">Timestamp</th>
-            <th>Contenuto</th>
-            <th style="width:240px;">File / Dettagli</th>
+            <th class="sortable" data-sort="id" style="width:120px;" onclick="toggleSort('id')">ID<span class="sort-ind">⇅</span></th>
+            <th class="sortable active" data-sort="ts" style="width:170px;" onclick="toggleSort('ts')">Timestamp<span class="sort-ind">▼</span></th>
+            <th class="sortable" data-sort="text" onclick="toggleSort('text')">Contenuto<span class="sort-ind">⇅</span></th>
+            <th class="sortable" data-sort="files_count" style="width:240px;" onclick="toggleSort('files_count')">File / Dettagli<span class="sort-ind">⇅</span></th>
           </tr>
         </thead>
         <tbody id="recordsBody"></tbody>
@@ -173,7 +178,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 const STATIC_DATA = __STATIC_DATA__;
 let STATE = null;
 let CURRENT_STORE = "checkpoints";
+let SORT_KEY = "ts";
+let SORT_DIR = "desc";
 const SELECTED = new Set();
+
+function toggleSort(key) {
+  if (SORT_KEY === key) SORT_DIR = SORT_DIR === "asc" ? "desc" : "asc";
+  else { SORT_KEY = key; SORT_DIR = (key === "ts" || key === "files_count") ? "desc" : "asc"; }
+  renderTable();
+}
+function updateSortHeaders() {
+  document.querySelectorAll("th.sortable[data-sort]").forEach(th => {
+    const k = th.getAttribute("data-sort");
+    const active = k === SORT_KEY;
+    th.classList.toggle("active", active);
+    th.setAttribute("aria-sort", active ? (SORT_DIR === "asc" ? "ascending" : "descending") : "none");
+    const ind = th.querySelector(".sort-ind");
+    if (ind) ind.textContent = active ? (SORT_DIR === "asc" ? "▲" : "▼") : "⇅";
+  });
+}
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -214,7 +237,7 @@ function filteredRecords() {
   const pf = document.getElementById("projectFilter").value;
   const ff = document.getElementById("fileFilter").value;
   const list = STATE.stores[CURRENT_STORE] || [];
-  return [...list].reverse().filter(r => {
+  const out = [...list].reverse().filter(r => {
     if (pf !== "all" && (r.project || STATE.project_root) !== pf) return false;
     if (ff !== "all") {
       const files = r.changed_files || r.linked_files || [];
@@ -222,6 +245,26 @@ function filteredRecords() {
     }
     return !q || JSON.stringify(r).toLowerCase().includes(q);
   });
+  const dir = SORT_DIR === "asc" ? 1 : -1;
+  out.sort((a, b) => {
+    if (SORT_KEY === "files_count") {
+      const ac = (a.changed_files || a.linked_files || []).length;
+      const bc = (b.changed_files || b.linked_files || []).length;
+      return (ac - bc) * dir;
+    }
+    if (SORT_KEY === "id") {
+      return String(recordId(CURRENT_STORE, a)).localeCompare(String(recordId(CURRENT_STORE, b)), undefined, { numeric: true, sensitivity: "base" }) * dir;
+    }
+    if (SORT_KEY === "text") {
+      const at = String(a.summary || a.detail || a.action || "");
+      const bt = String(b.summary || b.detail || b.action || "");
+      return at.localeCompare(bt, undefined, { numeric: true, sensitivity: "base" }) * dir;
+    }
+    const ats = String(a.ts || a.ts_opened || a.ts_start || "");
+    const bts = String(b.ts || b.ts_opened || b.ts_start || "");
+    return ats.localeCompare(bts) * dir;
+  });
+  return out;
 }
 
 function renderStats() {
@@ -245,6 +288,7 @@ function renderStats() {
 }
 
 function renderTable() {
+  updateSortHeaders();
   const rows = filteredRecords();
   const tbody = document.getElementById("recordsBody");
   if (!rows.length) {

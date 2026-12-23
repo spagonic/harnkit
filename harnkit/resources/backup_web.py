@@ -218,7 +218,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   .sb-sep { border-top: 1px solid var(--border); margin: 4px 0; }
   main { flex: 1; min-inline-size: 0; padding: 20px 24px; }
   .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: calc(100dvh - 140px); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
-  thead { position: sticky; inset-block-start: 0; z-index: 1; }
+  thead { position: sticky; top: 0; z-index: 2; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; align-items: center; }
   input, select, button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
   button { cursor: pointer; font-weight: 500; }
@@ -227,9 +227,14 @@ HTML_TEMPLATE = r"""<!doctype html>
   button.danger:hover { background: #991b1b; }
   button.primary { background: #0369a1; border-color: var(--accent); }
   @media (max-width: 860px) { aside.sidebar { position: fixed; left: 0; z-index: 30; box-shadow: 4px 0 24px rgba(0,0,0,.5); } }
-  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); }
   th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
-  th { background: #162032; color: var(--muted); font-weight: 600; }
+  th { position: sticky; top: 0; z-index: 2; background: #162032; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--text); }
+  th.sortable.active { color: var(--accent); }
+  .sort-ind { display: inline-block; margin-left: 5px; font-size: 10px; opacity: .55; }
+  th.sortable.active .sort-ind { opacity: 1; }
   tr:hover td { background: #263349; }
   .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
   .b-global { background: #1e3a8a; color: #93c5fd; }
@@ -296,12 +301,12 @@ HTML_TEMPLATE = r"""<!doctype html>
     <thead>
       <tr>
         <th><input id="chkAll" type="checkbox" onchange="toggleAll(this.checked)" /></th>
-        <th>Scope</th>
-        <th>Progetto</th>
-        <th>Creato</th>
-        <th>Età</th>
-        <th>Motivo</th>
-        <th>File / Dimensione</th>
+        <th class="sortable" data-sort="scope" onclick="toggleSort('scope')">Scope<span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="project_name" onclick="toggleSort('project_name')">Progetto<span class="sort-ind">⇅</span></th>
+        <th class="sortable active" data-sort="created_at" onclick="toggleSort('created_at')">Creato<span class="sort-ind">▼</span></th>
+        <th class="sortable" data-sort="age_days" onclick="toggleSort('age_days')">Età<span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="reason" onclick="toggleSort('reason')">Motivo<span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="size_bytes" onclick="toggleSort('size_bytes')">File / Dimensione<span class="sort-ind">⇅</span></th>
         <th>Azioni</th>
       </tr>
     </thead>
@@ -348,7 +353,25 @@ document.getElementById('q').placeholder = I18N.search;
 document.querySelector('#scope option[value="all"]').textContent = I18N.all;
 let BACKUPS = STATIC_DATA.backups || [];
 let CURRENT_LIST = [];
+let SORT_KEY = 'created_at';
+let SORT_DIR = 'desc';
 const SELECTED = new Set();
+
+function toggleSort(key) {
+  if (SORT_KEY === key) SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+  else { SORT_KEY = key; SORT_DIR = (key === 'created_at' || key === 'size_bytes' || key === 'age_days') ? 'desc' : 'asc'; }
+  render();
+}
+function updateSortHeaders() {
+  document.querySelectorAll('th.sortable[data-sort]').forEach(th => {
+    const k = th.getAttribute('data-sort');
+    const active = k === SORT_KEY;
+    th.classList.toggle('active', active);
+    th.setAttribute('aria-sort', active ? (SORT_DIR === 'asc' ? 'ascending' : 'descending') : 'none');
+    const ind = th.querySelector('.sort-ind');
+    if (ind) ind.textContent = active ? (SORT_DIR === 'asc' ? '▲' : '▼') : '⇅';
+  });
+}
 
 function fmtBytes(b) {
   if (b < 1024) return b + ' B';
@@ -383,15 +406,26 @@ function filtered() {
   const sc = document.getElementById('scope').value;
   const pr = document.getElementById('projectFilter').value;
   const minAge = parseFloat(document.getElementById('minAge').value || '0') || 0;
-  return BACKUPS.filter(b => {
+  const out = BACKUPS.filter(b => {
     if (sc !== 'all' && b.scope !== sc) return false;
     if (pr !== 'all' && b.project_name !== pr) return false;
     if (b.age_days < minAge) return false;
     if (!q) return true;
     return [b.project_name, b.project_path, b.reason, b.name, b.path, b.created_at].join(' ').toLowerCase().includes(q);
   });
+  const dir = SORT_DIR === 'asc' ? 1 : -1;
+  out.sort((a, b) => {
+    const av = a[SORT_KEY];
+    const bv = b[SORT_KEY];
+    if (SORT_KEY === 'size_bytes' || SORT_KEY === 'age_days' || SORT_KEY === 'files_count') {
+      return ((Number(av) || 0) - (Number(bv) || 0)) * dir;
+    }
+    return String(av || '').localeCompare(String(bv || ''), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+  });
+  return out;
 }
 function render() {
+  updateSortHeaders();
   const list = filtered();
   CURRENT_LIST = list;
   const tbody = document.getElementById('rows');

@@ -100,7 +100,7 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 | `harnkit help` | List all available commands, version, and flags |
 | `harnkit --version` | Print HARNKIT version (`--json` supported) |
 | `harnkit prereqs` | Check OS prerequisites (`Python >= 3.10`, `Git`, `gh`, skills) with install hints |
-| `harnkit ui` | Launch unified **HARNKIT Console** Web UI (`harnkit_ui.py`, tabs: `overview`, `ltm`, `backup`, `observability`, `team`) |
+| `harnkit ui` | Launch unified **HARNKIT Console** Web UI (`harnkit_ui.py`, tabs: `overview`, `ltm`, `backup`, `observability`, `team`) with loading spinners, sticky headers, and sortable tables |
 | `harnkit local-doc` | Open LTM panel in HARNKIT Console (alias for `ui --tab ltm`) |
 | `harnkit shared-doc` | Open Team Docs panel in HARNKIT Console (alias for `ui --tab team`) |
 | `harnkit version` | Show global vs workspace vs remote versions (read-only) |
@@ -116,7 +116,7 @@ Run `harnkit <command>` from any terminal, or type `/harnkit <command>` in chat 
 | `harnkit doc-merge` | Detect redundant/conflicting/broken-link docs & merge safely (`--shared`, `--apply`) |
 | `harnkit promote` | Promote local LTM checkpoint/concept to shared docs (`--id`, `--target`) |
 | `harnkit sync` | Check/sync global skills & harness alignment with provenance (`--apply`) |
-| `harnkit telemetry` | Read-only harness transcript telemetry & FinOps (`--project`, `--days`, `--billing-mode`, `--budget-usd`, `--budget-tokens`, `--pricing-file`) |
+| `harnkit telemetry` | Read-only harness transcript telemetry & FinOps (`--project`, `--days`, `--billing-mode`, `--budget-usd`, `--budget-tokens`, `--pricing-file`, `--update-pricing` → `~/.harnkit/pricing-cache.json`) |
 | `harnkit eval` | Run prompt/rule eval suite & cross-harness matrix (`agent_eval.py`) |
 | `harnkit context` | BM25 context packing (`--query`, `--budget-tokens`) & doc/rule drift check/auto-fix (`--drift [--fix]`) |
 | `harnkit skill-audit` | Static security audit for skills/MCP + SHA-256 SBOM (`--sbom`, `--verify-sbom`) |

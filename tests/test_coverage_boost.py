@@ -498,6 +498,9 @@ class TestWebDomainApis(unittest.TestCase):
                 st, _ = _http_req(base_url + p)
                 self.assertEqual(st, 200, p)
             self.assertEqual(_http_req(base_url + "/panel/missing")[0], 404)
+            import urllib.request as _ureq
+            with _ureq.urlopen(base_url + "/api/overview", timeout=5) as _resp:  # noqa: S310
+                self.assertEqual(_resp.headers.get("Cache-Control"), "no-store")
         finally:
             srv.shutdown()
             srv.server_close()
@@ -507,6 +510,10 @@ class TestWebDomainApis(unittest.TestCase):
              redirect_stdout(io.StringIO()):
             self.assertEqual(self.ui_mod.main(), 0)
         self.assertTrue(out_ui.is_file())
+        ui_html = out_ui.read_text(encoding="utf-8")
+        self.assertIn('id="panel-loader"', ui_html)
+        self.assertIn("ov-loading", ui_html)
+        self.assertIn("loadingPanel", ui_html)
 
         # Already-running console reuse & ?tab= deep link
         srv2 = ThreadingHTTPServer(("127.0.0.1", 0), self.ui_mod.make_handler(ui_ctx, init_tab="overview"))
