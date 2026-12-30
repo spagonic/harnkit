@@ -1,5 +1,10 @@
 # HARNKIT *(formerly AI-KIT)* — Harness-Independent Workspace, Enterprise Docs & Live Team Memory
 
+[![CI](https://github.com/spagonic/harnkit/actions/workflows/harnkit-ci.yml/badge.svg)](https://github.com/spagonic/harnkit/actions/workflows/harnkit-ci.yml)
+[![Release](https://img.shields.io/github/v/release/spagonic/harnkit)](https://github.com/spagonic/harnkit/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+
 > **Language:** English | [Italiano](README.it.md)
 
 A **zero-dependency** (Python 3.10+ stdlib-only), cross-OS (**Windows / Linux**, plus best-effort **macOS**) toolkit that makes any project **independent of the AI coding harness** (**Antigravity, Claude Code, GitHub Copilot, Codex, Kiro, Cursor**) with:
