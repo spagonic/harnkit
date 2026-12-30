@@ -38,7 +38,7 @@ SHELL_TEMPLATE = r"""<!doctype html>
 <html lang="__LANG__">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>HARNKIT Console</title>
 <style>
   :root {
@@ -47,33 +47,35 @@ SHELL_TEMPLATE = r"""<!doctype html>
     --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+  html, body { margin: 0; height: 100%; height: 100dvh; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
   body { display: flex; flex-direction: column; }
   header {
-    display: flex; align-items: center; gap: 16px; padding: 10px 18px;
+    display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap;
+    padding: max(10px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
     background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0;
   }
   .brand { font-weight: 700; letter-spacing: .04em; color: var(--accent); white-space: nowrap; }
   .ver { font-size: 11px; font-weight: 600; color: var(--accent); background: rgba(56,189,248,.12); border: 1px solid rgba(56,189,248,.35); padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
-  .proj { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
-  nav { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+  .proj { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; min-width: 0; }
+  nav { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; min-width: 0; }
   nav button {
     background: transparent; color: var(--muted); border: 1px solid transparent;
-    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; white-space: nowrap; flex-shrink: 0;
   }
   nav button:hover { color: var(--text); border-color: var(--border); }
   nav button.active { background: rgba(56, 189, 248, .15); color: var(--accent); border-color: rgba(56, 189, 248, .4); }
   nav button:disabled { opacity: .4; cursor: not-allowed; }
   main { flex: 1; position: relative; min-height: 0; }
-  #overview-pane { padding: 24px; max-width: 1100px; margin: 0 auto; overflow: auto; height: 100%; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 16px; }
+  #overview-pane { padding: clamp(12px, 3vw, 24px); max-width: 1100px; margin: 0 auto; overflow: auto; height: 100%; }
+  #overview-pane h2 { text-wrap: balance; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px; margin-top: 16px; }
   .card {
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    padding: 16px; display: flex; flex-direction: column; gap: 8px;
+    padding: 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
   }
-  .card h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; }
+  .card h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; text-wrap: balance; }
   .metric { font-size: 28px; font-weight: 700; }
-  .sub { font-size: 12px; color: var(--muted); word-break: break-word; }
+  .sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; width: fit-content; }
   .pill.ok { background: rgba(34,197,94,.18); color: var(--ok); }
   .pill.warn { background: rgba(245,158,11,.18); color: var(--warn); }
@@ -84,6 +86,14 @@ SHELL_TEMPLATE = r"""<!doctype html>
     cursor: pointer; font-weight: 600; font-size: 12px;
   }
   .open-btn:hover { background: rgba(56,189,248,.22); }
+  @media (max-width: 720px) {
+    header { gap: 8px 10px; padding-bottom: 8px; }
+    .proj { order: 3; flex: 1 0 100%; max-width: 100%; font-size: 11px; }
+    nav { order: 4; flex: 1 0 100%; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+  }
+  @media (pointer: coarse) {
+    nav button, .open-btn { min-block-size: 44px; min-inline-size: 44px; }
+  }
   iframe#panel-frame { width: 100%; height: 100%; border: 0; display: none; background: var(--bg); }
   .spinner {
     width: 30px; height: 30px; border: 3px solid rgba(56, 189, 248, .2);

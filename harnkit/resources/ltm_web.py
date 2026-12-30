@@ -23,7 +23,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AI-KIT LTM Explorer &amp; Harmonizer</title>
 <style>
   :root {
@@ -32,35 +32,45 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     --warn: #f59e0b; --danger: #ef4444;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  header { position: sticky; top: 0; z-index: 20; padding: 14px 24px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; background: var(--panel-2); }
-  .hdr-left { display: flex; align-items: center; gap: 10px; }
-  header h1 { margin: 0; font-size: 18px; letter-spacing: .2px; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); overflow-wrap: break-word; }
+  header { position: sticky; top: 0; z-index: 20; padding: 12px clamp(12px, 3vw, 24px); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; justify-content: space-between; background: var(--panel-2); }
+  .hdr-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  header h1 { margin: 0; font-size: clamp(16px, 2.5vw, 18px); letter-spacing: .2px; text-wrap: balance; }
   .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #1e293b; border: 1px solid var(--border); }
   .badge.ok { color: var(--ok); border-color: rgba(34,197,94,.4); }
   .badge.warn { color: var(--warn); border-color: rgba(245,158,11,.4); }
-  .shell { display: flex; min-block-size: calc(100dvh - 60px); }
-  aside.sidebar { inline-size: 270px; flex-shrink: 0; position: sticky; inset-block-start: 60px; block-size: calc(100dvh - 60px); overflow-y: auto; background: #111a2e; border-inline-end: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: margin-inline-start .2s ease; }
+  .shell { display: flex; min-block-size: calc(100dvh - 60px); position: relative; }
+  aside.sidebar { inline-size: min(270px, 85vw); flex-shrink: 0; position: sticky; inset-block-start: 60px; block-size: calc(100dvh - 60px); overflow-y: auto; background: #111a2e; border-inline-end: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: margin-inline-start .2s ease, transform .2s ease; }
   body.sb-collapsed aside.sidebar { margin-inline-start: -270px; }
+  .sb-backdrop { display: none; position: fixed; inset: 0; z-index: 25; background: rgba(2,6,23,.6); }
   @media (prefers-reduced-motion: reduce) { aside.sidebar { transition: none; } }
   .f-group { display: flex; flex-direction: column; gap: 5px; }
   .f-group label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
   .f-group input, .f-group select { inline-size: 100%; }
-  main { flex: 1; min-inline-size: 0; padding: 20px; display: grid; gap: 16px; align-content: start; }
-  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: 520px; border: 1px solid var(--border); border-radius: 8px; }
+  main { flex: 1; min-inline-size: 0; padding: clamp(12px, 3vw, 20px); display: grid; gap: 14px; align-content: start; }
+  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: 520px; border: 1px solid var(--border); border-radius: 8px; -webkit-overflow-scrolling: touch; }
   thead { position: sticky; top: 0; z-index: 2; background: var(--panel); }
-  @media (max-width: 860px) { aside.sidebar { position: fixed; left: 0; z-index: 30; box-shadow: 4px 0 24px rgba(0,0,0,.5); } }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  @media (max-width: 860px) {
+    aside.sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; block-size: 100dvh; z-index: 30; margin-inline-start: 0; box-shadow: 4px 0 24px rgba(0,0,0,.5); transform: translateX(0); padding-top: max(16px, env(safe-area-inset-top, 0px)); }
+    body.sb-collapsed aside.sidebar { margin-inline-start: 0; transform: translateX(-100%); pointer-events: none; }
+    body:not(.sb-collapsed) .sb-backdrop { display: block; }
+  }
+  @media (pointer: coarse) {
+    button, .tab, select, input[type="text"], input[type="number"] { min-block-size: 44px; }
+    #btn-sb { min-inline-size: 44px; }
+    input[type="text"], input[type="number"], select { font-size: 16px; }
+  }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
   .stat .label { font-size: 12px; color: var(--muted); }
   .stat .val { font-size: 22px; font-weight: 700; margin-top: 4px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: clamp(12px, 2.5vw, 16px); min-width: 0; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
   input[type="text"], input[type="number"], select {
     background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
     border-radius: 8px; padding: 8px 12px; font-size: 14px;
   }
-  input[type="text"] { flex: 1 1 260px; }
+  input[type="text"] { flex: 1 1 200px; min-width: 0; max-width: 100%; }
   button {
     background: #0284c7; color: #fff; border: none; border-radius: 8px; padding: 8px 14px;
     font-size: 13px; font-weight: 600; cursor: pointer;
@@ -81,10 +91,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .sort-ind { display: inline-block; margin-left: 5px; font-size: 10px; opacity: .55; }
   th.sortable.active .sort-ind { opacity: 1; }
   tr:hover td { background: rgba(255,255,255,.02); }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-  .pill { display: inline-block; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); font-size: 11px; margin: 2px 4px 2px 0; }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
-  pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; max-height: 280px; font-size: 12px; margin: 0; white-space: pre-wrap; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  .pill { display: inline-block; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); font-size: 11px; margin: 2px 4px 2px 0; overflow-wrap: anywhere; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+  pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; max-height: 280px; font-size: 12px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg { padding: 10px 12px; border-radius: 8px; background: rgba(56,189,248,.12); border: 1px solid rgba(56,189,248,.35); font-size: 13px; margin-bottom: 10px; display: none; }
   .msg.show { display: block; }
   .muted { color: var(--muted); font-size: 12px; }
@@ -102,6 +112,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div id="healthBadges"></div>
 </header>
 <div class="shell">
+  <div class="sb-backdrop" onclick="document.body.classList.add('sb-collapsed');document.getElementById('btn-sb').setAttribute('aria-expanded','false')" aria-hidden="true"></div>
   <aside id="sidebar" class="sidebar" aria-label="Filters">
     <div class="f-group">
       <label for="searchBox">Search</label>
@@ -138,10 +149,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <thead>
           <tr>
             <th style="width:32px;"></th>
-            <th class="sortable" data-sort="id" style="width:120px;" onclick="toggleSort('id')">ID<span class="sort-ind">⇅</span></th>
-            <th class="sortable active" data-sort="ts" style="width:170px;" onclick="toggleSort('ts')">Timestamp<span class="sort-ind">▼</span></th>
+            <th class="sortable" data-sort="id" onclick="toggleSort('id')">ID<span class="sort-ind">⇅</span></th>
+            <th class="sortable active" data-sort="ts" onclick="toggleSort('ts')">Timestamp<span class="sort-ind">▼</span></th>
             <th class="sortable" data-sort="text" onclick="toggleSort('text')">Contenuto<span class="sort-ind">⇅</span></th>
-            <th class="sortable" data-sort="files_count" style="width:240px;" onclick="toggleSort('files_count')">File / Dettagli<span class="sort-ind">⇅</span></th>
+            <th class="sortable" data-sort="files_count" onclick="toggleSort('files_count')">File / Dettagli<span class="sort-ind">⇅</span></th>
           </tr>
         </thead>
         <tbody id="recordsBody"></tbody>
@@ -381,7 +392,11 @@ document.getElementById("deleteBtn").addEventListener("click", async () => {
   const resp = await postJson("/api/delete", {store: CURRENT_STORE, ids: [...SELECTED]});
   SELECTED.clear();
   showMsg("Eliminati: " + JSON.stringify(resp.deleted || resp));
-  await loadState();
+  await if (window.matchMedia('(max-width: 860px)').matches) {
+  document.body.classList.add('sb-collapsed');
+  document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
+}
+loadState();
 });
 
 async function runHarmonize(confirmApply) {
@@ -396,7 +411,11 @@ async function runHarmonize(confirmApply) {
   document.getElementById("harmonizeOut").textContent = JSON.stringify(resp, null, 2);
   if (confirmApply) {
     showMsg("Riarmonizzazione completata.");
-    await loadState();
+    await if (window.matchMedia('(max-width: 860px)').matches) {
+  document.body.classList.add('sb-collapsed');
+  document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
+}
+loadState();
   }
 }
 
@@ -405,6 +424,10 @@ document.getElementById("fileFilter").addEventListener("change", renderTable);
 document.getElementById("previewHarmBtn").addEventListener("click", () => runHarmonize(false));
 document.getElementById("applyHarmBtn").addEventListener("click", () => runHarmonize(true));
 
+if (window.matchMedia('(max-width: 860px)').matches) {
+  document.body.classList.add('sb-collapsed');
+  document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
+}
 loadState();
 </script>
 </body>

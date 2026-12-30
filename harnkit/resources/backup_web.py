@@ -193,7 +193,7 @@ HTML_TEMPLATE = r"""<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <title>AI-KIT Backup Manager</title>
 <style>
   :root {
@@ -202,22 +202,23 @@ HTML_TEMPLATE = r"""<!doctype html>
     --danger: #ef4444; --warn: #f59e0b; --ok: #22c55e;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
-  header { position: sticky; top: 0; z-index: 20; padding: 14px 24px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; background: #0b1220; }
-  .hdr-left { display: flex; align-items: center; gap: 10px; }
-  h1 { margin: 0; font-size: 18px; }
-  .stats { display: flex; gap: 16px; font-size: 13px; color: var(--muted); }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); overflow-wrap: break-word; }
+  header { position: sticky; top: 0; z-index: 20; padding: 12px clamp(12px, 3vw, 24px); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; justify-content: space-between; background: #0b1220; }
+  .hdr-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  h1 { margin: 0; font-size: clamp(16px, 2.5vw, 18px); text-wrap: balance; }
+  .stats { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
   .stats b { color: var(--text); }
-  .shell { display: flex; min-height: calc(100vh - 58px); }
-  aside.sidebar { inline-size: 280px; flex-shrink: 0; position: sticky; inset-block-start: 58px; block-size: calc(100dvh - 58px); overflow-y: auto; background: #111a2e; border-inline-end: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: margin-inline-start .2s ease; }
+  .shell { display: flex; min-height: calc(100vh - 58px); min-height: calc(100dvh - 58px); position: relative; }
+  aside.sidebar { inline-size: min(280px, 85vw); flex-shrink: 0; position: sticky; inset-block-start: 58px; block-size: calc(100dvh - 58px); overflow-y: auto; background: #111a2e; border-inline-end: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: margin-inline-start .2s ease, transform .2s ease; }
   body.sb-collapsed aside.sidebar { margin-inline-start: -280px; }
+  .sb-backdrop { display: none; position: fixed; inset: 0; z-index: 25; background: rgba(2,6,23,.6); }
   @media (prefers-reduced-motion: reduce) { aside.sidebar { transition: none; } }
   .f-group { display: flex; flex-direction: column; gap: 5px; }
   .f-group label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
   .f-group input, .f-group select { inline-size: 100%; }
   .sb-sep { border-top: 1px solid var(--border); margin: 4px 0; }
-  main { flex: 1; min-inline-size: 0; padding: 20px 24px; }
-  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: calc(100dvh - 140px); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+  main { flex: 1; min-inline-size: 0; padding: clamp(12px, 3vw, 20px) clamp(12px, 3vw, 24px); }
+  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: calc(100dvh - 140px); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); -webkit-overflow-scrolling: touch; }
   thead { position: sticky; top: 0; z-index: 2; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; align-items: center; }
   input, select, button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
@@ -226,7 +227,18 @@ HTML_TEMPLATE = r"""<!doctype html>
   button.danger { background: #7f1d1d; border-color: var(--danger); }
   button.danger:hover { background: #991b1b; }
   button.primary { background: #0369a1; border-color: var(--accent); }
-  @media (max-width: 860px) { aside.sidebar { position: fixed; left: 0; z-index: 30; box-shadow: 4px 0 24px rgba(0,0,0,.5); } }
+  @media (max-width: 860px) {
+    aside.sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; block-size: 100dvh; z-index: 30; margin-inline-start: 0; box-shadow: 4px 0 24px rgba(0,0,0,.5); transform: translateX(0); padding-top: max(16px, env(safe-area-inset-top, 0px)); }
+    body.sb-collapsed aside.sidebar { margin-inline-start: 0; transform: translateX(-100%); pointer-events: none; }
+    body:not(.sb-collapsed) .sb-backdrop { display: block; }
+    .modal { padding: 12px; }
+    .modal-card { max-height: 90dvh; }
+  }
+  @media (pointer: coarse) {
+    button, select, input:not([type="checkbox"], [type="radio"]) { min-block-size: 44px; }
+    #btn-sb { min-inline-size: 44px; }
+    input, select { font-size: 16px; }
+  }
   table { width: 100%; border-collapse: collapse; background: var(--panel); }
   th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
   th { position: sticky; top: 0; z-index: 2; background: #162032; color: var(--muted); font-weight: 600; white-space: nowrap; }
@@ -263,6 +275,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   </div>
 </header>
 <div class="shell">
+  <div class="sb-backdrop" onclick="document.body.classList.add('sb-collapsed');document.getElementById('btn-sb').setAttribute('aria-expanded','false')" aria-hidden="true"></div>
   <aside id="sidebar" class="sidebar" aria-label="Filters">
     <div class="f-group">
       <label for="q">Search</label>
@@ -493,6 +506,10 @@ async function pruneOlder() {
   el.addEventListener('change', render);
 });
 populateProjects();
+if (window.matchMedia('(max-width: 860px)').matches) {
+  document.body.classList.add('sb-collapsed');
+  document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
+}
 render();
 </script>
 </body>
