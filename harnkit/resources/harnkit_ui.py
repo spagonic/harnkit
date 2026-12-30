@@ -1129,8 +1129,9 @@ def make_handler(ctx: dict[str, Any], init_tab: str = "overview"):
                                 "total_bytes": sum(e.get("size_bytes", 0) for e in fb),
                             }
                         elif mod_key == "obs_mod" and sub_path == "/api/logs" and isinstance(payload.get("logs"), list):
-                            fl = _filter_logs_for_project(payload["logs"], project_root)
-                            payload = {**payload, "logs": fl, "total": len(fl)}
+                            if not qs.get("project") and not qs.get("script"):
+                                fl = _filter_logs_for_project(payload["logs"], project_root)
+                                payload = {**payload, "logs": fl, "total": len(fl)}
                     _send_json(self, code, payload)
                     return
 

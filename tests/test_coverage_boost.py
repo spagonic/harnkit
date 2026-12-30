@@ -511,18 +511,19 @@ class TestWebDomainApis(unittest.TestCase):
             self.assertEqual(self.ui_mod.main(), 0)
         self.assertTrue(out_ui.is_file())
         ui_html = out_ui.read_text(encoding="utf-8")
-        self.assertIn('id="panel-loader"', ui_html)
+        self.assertIn("hk-shell-header", ui_html)
+        self.assertIn("@view-transition", ui_html)
         self.assertIn("ov-loading", ui_html)
-        self.assertIn("loadingPanel", ui_html)
+        self.assertNotIn("<iframe", ui_html.lower())
 
-        # Already-running console reuse & ?tab= deep link
+        # Already-running console reuse & ?tab= deep link (302 -> /backup)
         srv2 = ThreadingHTTPServer(("127.0.0.1", 0), self.ui_mod.make_handler(ui_ctx, init_tab="overview"))
         port2 = srv2.server_address[1]
         threading.Thread(target=srv2.serve_forever, daemon=True).start()
         try:
             st, page = _http_req(f"http://127.0.0.1:{port2}/?tab=backup")
             self.assertEqual(st, 200)
-            self.assertIn('"backup"', page["raw"])
+            self.assertIn("HARNKIT Backup Manager", page["raw"])
             self.assertEqual(self.ui_mod._probe_running_console(port2, self.proj), "same")
             self.assertEqual(self.ui_mod._probe_running_console(port2, self.base), "other_project")
             out_reuse = io.StringIO()
