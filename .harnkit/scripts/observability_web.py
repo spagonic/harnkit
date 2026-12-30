@@ -408,7 +408,64 @@ if (LANG === 'it') {
     const sp = document.getElementById(id)?.parentElement;
     if (sp && sp.firstChild) sp.firstChild.textContent = lbl + ': ';
   });
+  const _setTxt = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt; };
+  _setTxt('#tel-title', 'Telemetria Harness (Trascrizioni Reali)');
+  _setTxt('#tel-prov-lbl', 'Chiamate Tool per Harness');
+  _setTxt('#tel-skill-lbl', 'Attivazioni Skill');
+  _setTxt('#tel-scope option[value="all"]', 'Tutti i progetti');
+  _setTxt('#tel-scope option[value="project"]', 'Questo progetto');
+  _setTxt('#tel-mode option[value="subscription"]', 'Abbonamento');
+  _setTxt('#tel-provider option[value=""]', 'Tutti gli harness');
+  _setTxt('#aiops-title', 'Governance AI & Operazioni');
+  const _aiSub = document.querySelector('#aiops-title + div');
+  if (_aiSub) _aiSub.textContent = 'Controlli live su policy, eval, drift, sicurezza supply-chain, handoff e catena audit';
+  const _aiBtns = {
+    'Run All Checks': 'Esegui tutti i controlli',
+    'Eval': 'Eval',
+    'Drift': 'Drift',
+    'Fix Drift': 'Correggi Drift',
+    'Skill Audit': 'Audit Skill',
+    'Handoffs': 'Handoff',
+    'Guard Verify': 'Verifica Guard',
+    'Search Context': 'Cerca contesto',
+    'Check Cmd': 'Controlla cmd',
+  };
+  document.querySelectorAll('#ai-ops-panel button').forEach(b => {
+    const tr = _aiBtns[b.textContent.trim()];
+    if (tr) b.textContent = tr;
+  });
+  const _ctxQ = document.getElementById('ai-ctx-q');
+  if (_ctxQ) _ctxQ.placeholder = 'Query BM25 contesto (es. policy backup)';
+  const _grdC = document.getElementById('ai-guard-cmd');
+  if (_grdC) _grdC.placeholder = 'Comando da verificare (es. git status)';
+  const _aiEmpty = document.querySelector('#ai-ops-view > div');
+  if (_aiEmpty) _aiEmpty.innerHTML = 'Seleziona un controllo sopra oppure clicca <b>Esegui tutti i controlli</b> per ispezionare lo stato di governance live.';
+  const _rawSum = document.querySelector('#ai-ops-raw-wrap summary');
+  if (_rawSum) _rawSum.textContent = 'Payload JSON grezzo';
 }
+const OBS_T = LANG === 'it' ? {
+  sessions: 'Sessioni', toolCalls: 'Chiamate Tool', apiTokens: 'Token API (In / Out)',
+  estCost: 'Costo Stimato', apiEquiv: 'Valore API-equiv', cacheSavings: 'Risparmio cache',
+  rates: 'tariffe', promptCache: 'Cache Hit Prompt', cached: 'in cache', fresh: 'nuovi',
+  src: 'fonte', calls: 'chiamate', sessionsLbl: 'sessioni',
+  noTranscripts: 'Nessuna trascrizione locale nel periodo.',
+  noSkills: 'Nessuna attivazione skill nel periodo.',
+  pending: 'In attesa', clickToCheck: 'Clicca per verificare',
+  evalLbl: 'Eval Agente', driftLbl: 'Drift Doc', auditLbl: 'Audit Skill',
+  handoffsLbl: 'Handoff', chainLbl: 'Catena Audit',
+  noTok: 'token API non loggati localmente',
+} : {
+  sessions: 'Sessions', toolCalls: 'Tool Calls', apiTokens: 'API Tokens (In / Out)',
+  estCost: 'Est Cost', apiEquiv: 'API-equiv Value', cacheSavings: 'Cache savings',
+  rates: 'rates', promptCache: 'Prompt Cache Hit', cached: 'cached', fresh: 'fresh',
+  src: 'src', calls: 'calls', sessionsLbl: 'sessions',
+  noTranscripts: 'No local transcripts in window.',
+  noSkills: 'No skill hits in window.',
+  pending: 'Pending', clickToCheck: 'Click to check',
+  evalLbl: 'Agent Eval', driftLbl: 'Doc Drift', auditLbl: 'Skill Audit',
+  handoffsLbl: 'Handoffs', chainLbl: 'Audit Chain',
+  noTok: 'API tokens not logged locally',
+};
 function toggleSidebar() {
   const collapsed = document.body.classList.toggle('sb-collapsed');
   document.getElementById('btn-sb').setAttribute('aria-expanded', String(!collapsed));
@@ -663,24 +720,24 @@ function renderTelemetry() {
     : (t.providers || []).filter(p => (p.input_tokens || 0) > 0 || (p.output_tokens || 0) > 0).map(p => p.provider);
   const tokSrc = derivedSrc.length ? derivedSrc.join(', ') : 'none';
   const mode = t.billing_mode || 'api';
-  const costTitle = mode === 'subscription' ? 'API-equiv Value' : 'Est Cost';
+  const costTitle = mode === 'subscription' ? OBS_T.apiEquiv : OBS_T.estCost;
   const estUsd = Number(tot.estimated_cost_usd || 0).toFixed(2);
   const estEur = Number(tot.estimated_cost_eur || 0).toFixed(2);
   const savUsd = Number(tot.cache_savings_usd || 0).toFixed(2);
   const pSrc = t.pricing_source || 'default';
   const pDate = t.pricing_updated_at ? String(t.pricing_updated_at).slice(0, 10) : '';
   const rateHint = pSrc === 'cache' && pDate ? `cache ${pDate}` : pSrc;
-  const noTokMsg = LANG === 'it' ? 'token API non loggati localmente' : 'API tokens not logged locally';
+  const noTokMsg = OBS_T.noTok;
   document.getElementById('tel-kpis').innerHTML = `
-    <div class="tel-kpi"><span>Sessions</span><b>${fmtNum(tot.sessions)}</b></div>
-    <div class="tel-kpi"><span>Tool Calls</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
-    <div class="tel-kpi"><span>API Tokens (In / Out)</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} fresh · src: ${esc(tokSrc)}</div></div>
-    <div class="tel-kpi"><span>${costTitle}</span><b>$${estUsd} <small style="font-size:11px;color:var(--muted)">(€${estEur})</small></b><div class="kpi-sub">Cache savings: $${savUsd} · rates: ${esc(rateHint)}</div></div>
+    <div class="tel-kpi"><span>${OBS_T.sessions}</span><b>${fmtNum(tot.sessions)}</b></div>
+    <div class="tel-kpi"><span>${OBS_T.toolCalls}</span><b>${fmtNum(tot.tool_calls)} <small style="font-size:11px;color:var(--muted)">(${tot.errors} err)</small></b></div>
+    <div class="tel-kpi"><span>${OBS_T.apiTokens}</span><b>${fmtNum(tot.input_tokens)} / ${fmtNum(tot.output_tokens)}</b><div class="kpi-sub">${fmtNum(freshIn)} ${OBS_T.fresh} · ${OBS_T.src}: ${esc(tokSrc)}</div></div>
+    <div class="tel-kpi"><span>${costTitle}</span><b>$${estUsd} <small style="font-size:11px;color:var(--muted)">(€${estEur})</small></b><div class="kpi-sub">${OBS_T.cacheSavings}: $${savUsd} · ${OBS_T.rates}: ${esc(rateHint)}</div></div>
     <div class="tel-kpi highlight">
-      <span>Prompt Cache Hit</span>
+      <span>${OBS_T.promptCache}</span>
       <b>${hitPct}%</b>
       <div class="cache-bar"><div class="cache-bar-fill" style="width:${Math.min(100, Math.max(0, hitPct))}%"></div></div>
-      <div class="kpi-sub">${fmtNum(tot.cache_read_tokens)} cached / ${fmtNum(tot.input_tokens)} in</div>
+      <div class="kpi-sub">${fmtNum(tot.cache_read_tokens)} ${OBS_T.cached} / ${fmtNum(tot.input_tokens)} in</div>
     </div>`;
   const activeProvs = (provMatch ? [provMatch] : (t.providers || []).filter(p => p.sessions > 0 || p.tool_calls > 0));
   const maxCalls = Math.max(1, ...activeProvs.map(p => p.tool_calls || 0));
@@ -690,14 +747,14 @@ function renderTelemetry() {
         const hasTok = Boolean(p.tokens_reported || (p.input_tokens || 0) > 0 || (p.output_tokens || 0) > 0);
         const pHit = p.cache_hit_pct != null ? p.cache_hit_pct : ((p.input_tokens || 0) > 0 ? Math.round(((p.cache_read_tokens || 0) / p.input_tokens) * 1000) / 10 : null);
         const tokDetail = hasTok
-          ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>cached: <b>${fmtNum(p.cache_read_tokens)}</b>${pHit != null ? ` (${pHit}%)` : ''}</span>`
+          ? `<span>in: <b>${fmtNum(p.input_tokens)}</b></span><span>out: <b>${fmtNum(p.output_tokens)}</b></span><span>${OBS_T.cached}: <b>${fmtNum(p.cache_read_tokens)}</b>${pHit != null ? ` (${pHit}%)` : ''}</span>`
           : `<span>${noTokMsg}</span>`;
         return `<div class="prov-card">
-          <div class="bar-row" style="margin-bottom:2px"><span><b>${esc(p.provider)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)} calls</span></div>
-          <div class="prov-meta"><span>sessions: <b>${fmtNum(p.sessions)}</b></span>${tokDetail}</div>
+          <div class="bar-row" style="margin-bottom:2px"><span><b>${esc(p.provider)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(p.tool_calls)} ${OBS_T.calls}</span></div>
+          <div class="prov-meta"><span>${OBS_T.sessionsLbl}: <b>${fmtNum(p.sessions)}</b></span>${tokDetail}</div>
         </div>`;
       }).join('')
-    : '<div class="meta">No local transcripts in window.</div>';
+    : `<div class="meta">${OBS_T.noTranscripts}</div>`;
   const skillSrc = provMatch ? (provMatch.skills || {}) : (t.skills || {});
   const skills = Object.entries(skillSrc).sort((a, b) => b[1] - a[1]);
   const maxSk = Math.max(1, ...skills.map(s => s[1]));
@@ -706,7 +763,7 @@ function renderTelemetry() {
         const pct = Math.max(4, Math.round((v / maxSk) * 100));
         return `<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill violet" style="width:${pct}%"></div></div><span style="text-align:right">${fmtNum(v)}</span></div>`;
       }).join('')
-    : '<div class="meta">No skill hits in window.</div>';
+    : `<div class="meta">${OBS_T.noSkills}</div>`;
 }
 loadTelemetry(30);
 const AI_STATUS = {};
@@ -718,15 +775,15 @@ function renderAiSummary() {
   const el = document.getElementById('ai-ops-summary');
   if (!el) return;
   const defs = [
-    { key: 'Eval', label: 'Agent Eval' },
-    { key: 'Drift', label: 'Doc Drift' },
-    { key: 'Skill Audit', label: 'Skill Audit' },
-    { key: 'Handoffs', label: 'Handoffs' },
-    { key: 'Guard Verify', label: 'Audit Chain' },
+    { key: 'Eval', label: OBS_T.evalLbl },
+    { key: 'Drift', label: OBS_T.driftLbl },
+    { key: 'Skill Audit', label: OBS_T.auditLbl },
+    { key: 'Handoffs', label: OBS_T.handoffsLbl },
+    { key: 'Guard Verify', label: OBS_T.chainLbl },
   ];
   el.innerHTML = defs.map(d => {
     const s = AI_STATUS[d.key];
-    if (!s) return `<div class="tel-kpi"><span>${d.label}</span><b style="color:var(--muted);font-size:14px">Pending</b><div class="kpi-sub">Click to check</div></div>`;
+    if (!s) return `<div class="tel-kpi"><span>${d.label}</span><b style="color:var(--muted);font-size:14px">${OBS_T.pending}</b><div class="kpi-sub">${OBS_T.clickToCheck}</div></div>`;
     return `<div class="tel-kpi"><span>${d.label}</span><b style="font-size:16px">${esc(s.value)}</b><div class="kpi-sub">${badgeHtml(s.badge, s.kind)} ${esc(s.sub || '')}</div></div>`;
   }).join('');
 }
