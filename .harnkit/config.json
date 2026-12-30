@@ -30,10 +30,10 @@
   "migrate_hybrid": true,
   "cleanup_legacy": false,
   "disabled_directives": [],
-  "ai_kit_version": "1.5.1",
+  "ai_kit_version": "1.5.3",
   "resource_hashes": {
     ".harnkit/ltm/bin/ltm.py": "930695ce7dd32f8c",
-    ".harnkit/ltm/bin/ltm_web.py": "ac3625a20e15cbdc",
+    ".harnkit/ltm/bin/ltm_web.py": "bbc0691ea94b8789",
     ".harnkit/scripts/backup.py": "48871939aa9c9eaa",
     ".harnkit/docs/ltm-operations.md": "3c81b353bad4be93"
   }
