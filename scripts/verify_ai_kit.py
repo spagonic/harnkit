@@ -140,7 +140,7 @@ def check_setup_e2e(root: Path) -> None:
             env=no_log_env,
             check=True,
         )
-        if not export_html.is_file() or "AI-KIT LTM Explorer" not in export_html.read_text(encoding="utf-8"):
+        if not export_html.is_file() or "HARNKIT LTM Explorer" not in export_html.read_text(encoding="utf-8"):
             raise AssertionError("ltm_web.py --export-html failed")
 
 

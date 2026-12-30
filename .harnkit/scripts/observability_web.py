@@ -153,9 +153,10 @@ HTML_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>AI-KIT Observability Logs</title>
+<meta name="color-scheme" content="dark" />
+<title>HARNKIT Observability Logs</title>
 <style>
-  :root { --bg:#0f172a; --panel:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --err:#ef4444; --warn:#f59e0b; }
+  :root { color-scheme:dark; accent-color:#38bdf8; scrollbar-color:#334155 #0b1220; --bg:#0f172a; --panel:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --err:#ef4444; --warn:#f59e0b; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); overflow-wrap:break-word; }
   header { position:sticky; top:0; z-index:20; padding:12px clamp(12px, 3vw, 24px); border-bottom:1px solid var(--border); background:#0b1220; display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; justify-content:space-between; }
@@ -173,7 +174,8 @@ HTML_TEMPLATE = r"""<!doctype html>
   .f-group input, .f-group select { inline-size:100%; }
   .sb-sep { border-top:1px solid var(--border); margin:4px 0; }
   main { flex:1; min-inline-size:0; padding:clamp(12px, 3vw, 20px) clamp(12px, 3vw, 24px); }
-  .table-wrapper { overflow:auto; max-inline-size:100%; max-block-size:calc(100dvh - 140px); border:1px solid var(--border); border-radius:8px; background:var(--panel); -webkit-overflow-scrolling:touch; }
+  .table-wrapper { overflow:auto; max-inline-size:100%; max-block-size:calc(100dvh - 140px); border:1px solid var(--border); border-radius:8px; background:var(--panel); -webkit-overflow-scrolling:touch; container-type:inline-size; }
+  button:focus-visible, input:focus-visible, select:focus-visible, .table-wrapper:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   thead { position:sticky; top:0; z-index:2; }
   .toolbar { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; align-items:center; justify-content:space-between; }
   .toolbar-grp { display:flex; flex-wrap:wrap; gap:8px; align-items:center; min-width:0; }
@@ -192,7 +194,7 @@ HTML_TEMPLATE = r"""<!doctype html>
     #btn-sb { min-inline-size:44px; }
     input, select { font-size:16px; }
   }
-  table { width:100%; border-collapse:collapse; background:var(--panel); }
+  table { width:100%; border-collapse:separate; border-spacing:0; background:var(--panel); font-variant-numeric:tabular-nums; }
   th, td { padding:9px 12px; text-align:left; border-bottom:1px solid var(--border); font-size:13px; }
   th { position:sticky; top:0; z-index:2; background:#162032; color:var(--muted); white-space:nowrap; }
   th.sortable { cursor:pointer; user-select:none; }
@@ -213,7 +215,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   .tel-kpi { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
   .tel-kpi.highlight { border-color:#10b981; background:linear-gradient(180deg, rgba(16,185,129,.12), #0b1220 75%); }
   .tel-kpi span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
-  .tel-kpi b { display:block; font-size:18px; margin-top:4px; color:var(--text); }
+  .tel-kpi b { display:block; font-size:18px; margin-top:4px; color:var(--text); font-variant-numeric:tabular-nums; }
   .tel-kpi .kpi-sub { font-size:11px; color:var(--muted); margin-top:4px; }
   .cache-bar { height:6px; background:#1e293b; border-radius:999px; overflow:hidden; margin-top:6px; }
   .cache-bar-fill { height:100%; background:linear-gradient(90deg,#10b981,#34d399); border-radius:999px; }
@@ -396,6 +398,16 @@ if (LANG === 'it') {
   document.getElementById('btn-clr').textContent = 'Svuota log';
   const _upBtn = document.getElementById('btn-upd-pricing');
   if (_upBtn) _upBtn.textContent = 'Aggiorna tariffe';
+  const _hdrMap = { timestamp: 'Data/Ora', script: 'Script', status: 'Stato', duration_ms: 'Durata', project: 'Progetto / Parametri' };
+  Object.entries(_hdrMap).forEach(([k, lbl]) => {
+    const th = document.querySelector(`th.sortable[data-sort="${k}"]`);
+    if (th && th.firstChild) th.firstChild.textContent = lbl;
+  });
+  const _stMap = { 'st-total': 'Totale', 'st-err': 'Errori', 'st-avg': 'Media', 'st-files': 'File', 'st-size': 'Dimensione', 'st-sel': 'Selezionati' };
+  Object.entries(_stMap).forEach(([id, lbl]) => {
+    const sp = document.getElementById(id)?.parentElement;
+    if (sp && sp.firstChild) sp.firstChild.textContent = lbl + ': ';
+  });
 }
 function toggleSidebar() {
   const collapsed = document.body.classList.toggle('sb-collapsed');

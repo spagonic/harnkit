@@ -24,9 +24,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI-KIT LTM Explorer &amp; Harmonizer</title>
+<meta name="color-scheme" content="dark">
+<title>HARNKIT LTM Explorer &amp; Harmonizer</title>
 <style>
   :root {
+    color-scheme: dark;
+    accent-color: #38bdf8;
+    scrollbar-color: #334155 #0b1220;
     --bg: #0f172a; --panel: #1e293b; --panel-2: #0b1220; --border: #334155;
     --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e;
     --warn: #f59e0b; --danger: #ef4444;
@@ -48,7 +52,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .f-group label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
   .f-group input, .f-group select { inline-size: 100%; }
   main { flex: 1; min-inline-size: 0; padding: clamp(12px, 3vw, 20px); display: grid; gap: 14px; align-content: start; }
-  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: 520px; border: 1px solid var(--border); border-radius: 8px; -webkit-overflow-scrolling: touch; }
+  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: 520px; border: 1px solid var(--border); border-radius: 8px; -webkit-overflow-scrolling: touch; container-type: inline-size; }
   thead { position: sticky; top: 0; z-index: 2; background: var(--panel); }
   @media (max-width: 860px) {
     aside.sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; block-size: 100dvh; z-index: 30; margin-inline-start: 0; box-shadow: 4px 0 24px rgba(0,0,0,.5); transform: translateX(0); padding-top: max(16px, env(safe-area-inset-top, 0px)); }
@@ -70,7 +74,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
     border-radius: 8px; padding: 8px 12px; font-size: 14px;
   }
-  input[type="text"] { flex: 1 1 200px; min-width: 0; max-width: 100%; }
+  .toolbar input[type="text"] { flex: 1 1 200px; min-width: 0; max-width: 100%; }
+  .f-group input[type="text"] { flex: 0 0 auto; min-width: 0; max-width: 100%; }
+  button:focus-visible, .tab:focus-visible, input:focus-visible, select:focus-visible, .table-wrapper:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button {
     background: #0284c7; color: #fff; border: none; border-radius: 8px; padding: 8px 14px;
     font-size: 13px; font-weight: 600; cursor: pointer;
@@ -79,10 +85,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   button.warn { background: #d97706; }
   button.danger { background: #dc2626; }
   button:disabled { opacity: .45; cursor: not-allowed; }
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  .tab { background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
-  .tab.active { color: #fff; border-color: var(--accent); background: rgba(56,189,248,.14); }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto; margin-bottom: 12px; padding-bottom: 2px; scrollbar-width: thin; }
+  .tab { position: relative; flex: none; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+  .tab.active, .tab[aria-selected="true"] { color: #fff; border-color: var(--accent); background: rgba(56,189,248,.14); }
+  .tab.active::after, .tab[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 6px -1px; border-block-end: 2px solid var(--accent); }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { position: sticky; top: 0; z-index: 2; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; white-space: nowrap; }
   th.sortable { cursor: pointer; user-select: none; }
@@ -105,7 +112,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div class="hdr-left">
     <button class="secondary" id="btn-sb" onclick="const c=document.body.classList.toggle('sb-collapsed');this.setAttribute('aria-expanded',String(!c))" aria-expanded="true" aria-controls="sidebar" aria-label="Toggle filters">&#9776;</button>
     <div>
-      <h1>AI-KIT LTM Explorer &amp; Harmonizer</h1>
+      <h1>HARNKIT LTM Explorer &amp; Harmonizer</h1>
       <div class="muted" id="projPath"></div>
     </div>
   </div>
@@ -133,11 +140,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <section class="stats" id="statsBar"></section>
 
   <section class="card">
-    <div class="tabs" id="storeTabs">
-      <button class="tab active" data-store="checkpoints">Checkpoints</button>
-      <button class="tab" data-store="threads">Open Threads</button>
-      <button class="tab" data-store="sessions">Sessions</button>
-      <button class="tab" data-store="events">Events</button>
+    <div class="tabs" id="storeTabs" role="tablist" aria-label="LTM stores">
+      <button type="button" class="tab active" role="tab" aria-selected="true" tabindex="0" data-store="checkpoints">Checkpoints</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-store="threads">Open Threads</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-store="sessions">Sessions</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-store="events">Events</button>
     </div>
     <div class="toolbar">
       <button class="secondary" id="selectAllBtn">Seleziona filtrati</button>
@@ -187,6 +194,64 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 <script>
 const STATIC_DATA = __STATIC_DATA__;
+const LANG = __LANG_JSON__;
+const LTM_I18N = LANG === 'it' ? {
+  lblSearch: 'Ricerca', searchPh: 'Cerca per ID, riepilogo, file, tag...',
+  lblProj: 'Progetto', allProj: 'Tutti i progetti',
+  lblFile: 'File / Path', allFiles: 'Tutti i file', reset: 'Reset filtri',
+  selFilt: 'Seleziona filtrati', clearSel: 'Deseleziona', delSel: n => `Elimina selezionati (${n})`,
+  thId: 'ID', thTs: 'Data/Ora', thText: 'Contenuto', thFiles: 'File / Dettagli',
+  harmTitle: 'Riarmonizzazione & Conflitti',
+  harmDesc: 'Rileva duplicati, checkpoint divergenti sugli stessi file e limita lo storico attivo per evitare sovraccarico di contesto.',
+  keepLast: 'Mantieni ultimi:', resolveThreads: 'Chiudi thread >14g', compactEvents: 'Compatta eventi',
+  dryRun: 'Anteprima (Dry Run)', applyHarm: 'Applica Riarmonizzazione',
+  ctxTitle: 'Contesto Attivo (last-recall.md)',
+  ctxDesc: 'Ciò che ogni agente AI carica automaticamente a inizio sessione.',
+  loading: 'Caricamento analisi...', conflicts: 'Conflitti rilevati',
+} : {
+  lblSearch: 'Search', searchPh: 'Search by ID, summary, file, tag...',
+  lblProj: 'Project', allProj: 'All projects',
+  lblFile: 'File / Path', allFiles: 'All files', reset: 'Reset filters',
+  selFilt: 'Select filtered', clearSel: 'Clear', delSel: n => `Delete selected (${n})`,
+  thId: 'ID', thTs: 'Timestamp', thText: 'Content', thFiles: 'Files / Details',
+  harmTitle: 'Harmonize & Conflicts',
+  harmDesc: 'Detects duplicates, divergent checkpoints on the same files, and caps active history to avoid context bloat.',
+  keepLast: 'Keep last:', resolveThreads: 'Close threads >14d', compactEvents: 'Compact events',
+  dryRun: 'Preview (Dry Run)', applyHarm: 'Apply Harmonize',
+  ctxTitle: 'Active Context (last-recall.md)',
+  ctxDesc: 'Automatically loaded by AI agents at session start.',
+  loading: 'Loading analysis...', conflicts: 'Conflicts detected',
+};
+(function applyLtmI18n() {
+  const s = document.querySelector('label[for="searchBox"]'); if (s) s.textContent = LTM_I18N.lblSearch;
+  document.getElementById('searchBox').placeholder = LTM_I18N.searchPh;
+  const lp = document.querySelector('label[for="projectFilter"]'); if (lp) lp.textContent = LTM_I18N.lblProj;
+  const ap = document.querySelector('#projectFilter option[value="all"]'); if (ap) ap.textContent = LTM_I18N.allProj;
+  const lf = document.querySelector('label[for="fileFilter"]'); if (lf) lf.textContent = LTM_I18N.lblFile;
+  const af = document.querySelector('#fileFilter option[value="all"]'); if (af) af.textContent = LTM_I18N.allFiles;
+  const rb = document.querySelector('aside button.secondary'); if (rb) rb.textContent = LTM_I18N.reset;
+  document.getElementById('selectAllBtn').textContent = LTM_I18N.selFilt;
+  document.getElementById('clearSelBtn').textContent = LTM_I18N.clearSel;
+  document.getElementById('deleteBtn').textContent = LTM_I18N.delSel(0);
+  const thMap = { id: LTM_I18N.thId, ts: LTM_I18N.thTs, text: LTM_I18N.thText, files_count: LTM_I18N.thFiles };
+  Object.entries(thMap).forEach(([k, v]) => { const th = document.querySelector(`th.sortable[data-sort="${k}"]`); if (th && th.firstChild) th.firstChild.textContent = v; });
+  const cards = document.querySelectorAll('.grid-2 .card');
+  if (cards[0]) {
+    cards[0].querySelector('h3').textContent = LTM_I18N.harmTitle;
+    cards[0].querySelector('p.muted').textContent = LTM_I18N.harmDesc;
+    const labels = cards[0].querySelectorAll('.toolbar label');
+    if (labels[0] && labels[0].firstChild) labels[0].firstChild.textContent = LTM_I18N.keepLast + ' ';
+    if (labels[1] && labels[1].lastChild) labels[1].lastChild.textContent = ' ' + LTM_I18N.resolveThreads;
+    if (labels[2] && labels[2].lastChild) labels[2].lastChild.textContent = ' ' + LTM_I18N.compactEvents;
+    document.getElementById('previewHarmBtn').textContent = LTM_I18N.dryRun;
+    document.getElementById('applyHarmBtn').textContent = LTM_I18N.applyHarm;
+    document.getElementById('harmonizeOut').textContent = LTM_I18N.loading;
+  }
+  if (cards[1]) {
+    cards[1].querySelector('h3').textContent = LTM_I18N.ctxTitle;
+    cards[1].querySelector('p.muted').textContent = LTM_I18N.ctxDesc;
+  }
+})();
 let STATE = null;
 let CURRENT_STORE = "checkpoints";
 let SORT_KEY = "ts";
@@ -232,13 +297,13 @@ function populateFileFilter() {
   const pPrev = pSel.value || "all";
   const list = STATE.stores[CURRENT_STORE] || [];
   const projs = Array.from(new Set([STATE.project_root, ...list.map(r => r.project).filter(Boolean)])).filter(Boolean).sort();
-  pSel.innerHTML = `<option value="all">Tutti i progetti</option>` + projs.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  pSel.innerHTML = `<option value="all">${esc(LTM_I18N.allProj)}</option>` + projs.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
   pSel.value = projs.includes(pPrev) ? pPrev : "all";
 
   const sel = document.getElementById("fileFilter");
   const prev = sel.value || "all";
   const files = Array.from(new Set(list.flatMap(r => r.changed_files || r.linked_files || []))).sort();
-  sel.innerHTML = `<option value="all">Tutti i file</option>` + files.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join("");
+  sel.innerHTML = `<option value="all">${esc(LTM_I18N.allFiles)}</option>` + files.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join("");
   sel.value = files.includes(prev) ? prev : "all";
 }
 
@@ -291,7 +356,7 @@ function renderStats() {
     ["Open Threads", s.threads.filter(t => t.status === "open").length + " / " + s.threads.length],
     ["Sessions", s.sessions.length],
     ["Events", s.events.length],
-    ["Conflitti rilevati", (STATE.harmonize_preview.conflicts || []).length],
+    [LTM_I18N.conflicts, (STATE.harmonize_preview.conflicts || []).length],
   ].map(([k, v]) => `<div class="stat"><div class="label">${esc(k)}</div><div class="val">${esc(v)}</div></div>`).join("");
   document.getElementById("lastRecallPre").textContent = STATE.last_recall || "(vuoto)";
   document.getElementById("harmonizeOut").textContent = JSON.stringify(STATE.harmonize_preview, null, 2);
@@ -335,7 +400,7 @@ function renderTable() {
 
 function updateDeleteBtn() {
   const btn = document.getElementById("deleteBtn");
-  btn.textContent = `Elimina selezionati (${SELECTED.size})`;
+  btn.textContent = LTM_I18N.delSel(SELECTED.size);
   btn.disabled = Boolean(STATIC_DATA) || SELECTED.size === 0;
 }
 
@@ -361,14 +426,38 @@ async function postJson(url, payload) {
   return await res.json();
 }
 
-document.querySelectorAll(".tab").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    CURRENT_STORE = btn.dataset.store;
-    SELECTED.clear();
-    renderTable();
+const storeTabBtns = Array.from(document.querySelectorAll(".tab"));
+function activateStoreTab(btn, focusTab = false) {
+  storeTabBtns.forEach(b => {
+    const active = b === btn;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+    b.tabIndex = active ? 0 : -1;
   });
+  if (focusTab) btn.focus();
+  btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+  CURRENT_STORE = btn.dataset.store;
+  SELECTED.clear();
+  renderTable();
+}
+storeTabBtns.forEach((btn, idx) => {
+  btn.addEventListener("click", () => activateStoreTab(btn));
+  btn.addEventListener("keydown", e => {
+    let next = idx;
+    if (e.key === "ArrowRight") next = (idx + 1) % storeTabBtns.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + storeTabBtns.length) % storeTabBtns.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = storeTabBtns.length - 1;
+    else return;
+    e.preventDefault();
+    activateStoreTab(storeTabBtns[next], true);
+  });
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && window.matchMedia("(max-width: 860px)").matches && !document.body.classList.contains("sb-collapsed")) {
+    document.body.classList.add("sb-collapsed");
+    document.getElementById("btn-sb").setAttribute("aria-expanded", "false");
+  }
 });
 
 document.getElementById("searchBox").addEventListener("input", renderTable);
@@ -392,11 +481,7 @@ document.getElementById("deleteBtn").addEventListener("click", async () => {
   const resp = await postJson("/api/delete", {store: CURRENT_STORE, ids: [...SELECTED]});
   SELECTED.clear();
   showMsg("Eliminati: " + JSON.stringify(resp.deleted || resp));
-  await if (window.matchMedia('(max-width: 860px)').matches) {
-  document.body.classList.add('sb-collapsed');
-  document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
-}
-loadState();
+  await loadState();
 });
 
 async function runHarmonize(confirmApply) {
@@ -411,11 +496,7 @@ async function runHarmonize(confirmApply) {
   document.getElementById("harmonizeOut").textContent = JSON.stringify(resp, null, 2);
   if (confirmApply) {
     showMsg("Riarmonizzazione completata.");
-    await if (window.matchMedia('(max-width: 860px)').matches) {
-  document.body.classList.add('sb-collapsed');
-  document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
-}
-loadState();
+    await loadState();
   }
 }
 
@@ -506,13 +587,18 @@ def collect_state(project_root: Path) -> dict[str, Any]:
     }
 
 
-def render_html(static_data: dict[str, Any] | None = None) -> str:
+def render_html(static_data: dict[str, Any] | None = None, lang: str = "en") -> str:
     payload = (
         json.dumps(static_data, ensure_ascii=False).replace("</", "<\\/")
         if static_data is not None
         else "null"
     )
-    return HTML_TEMPLATE.replace("__STATIC_DATA__", payload)
+    eff_lang = lang if lang in ("en", "it") else "en"
+    return (
+        HTML_TEMPLATE
+        .replace("__STATIC_DATA__", payload)
+        .replace("__LANG_JSON__", json.dumps(eff_lang))
+    )
 
 
 def handle_get(path: str, qs: dict[str, list[str]], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:

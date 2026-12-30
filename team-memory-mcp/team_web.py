@@ -223,35 +223,65 @@ HTML_TEMPLATE = r"""<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>AI-KIT Shared Team Docs</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<title>HARNKIT Shared Team Docs</title>
 <style>
-  :root { --bg:#0f172a; --panel:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }
+  :root { color-scheme:dark; accent-color:#38bdf8; scrollbar-color:#334155 #0b1220; --bg:#0f172a; --panel:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
-  header { position:sticky; top:0; z-index:20; padding:12px 20px; border-bottom:1px solid var(--border); background:#0b1220; display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
-  .hdr-left { display:flex; align-items:center; gap:10px; }
-  h1 { margin:0; font-size:17px; }
-  .meta { font-size:12px; color:var(--muted); }
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); min-height:100dvh; height:100dvh; display:flex; flex-direction:column; overflow-wrap:break-word; }
+  header { position:sticky; top:0; z-index:20; padding:12px clamp(12px, 3vw, 20px); border-bottom:1px solid var(--border); background:#0b1220; display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .hdr-left { display:flex; align-items:center; gap:10px; min-width:0; }
+  h1 { margin:0; font-size:clamp(16px, 2.5vw, 17px); }
+  .meta { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
   .controls { display:flex; gap:8px; align-items:center; }
   input, select, button { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 11px; font-size:13px; }
   button { cursor:pointer; }
   button:hover { border-color:var(--accent); }
-  .layout { flex:1; display:flex; min-height:0; }
-  aside.sidebar { inline-size:300px; flex-shrink:0; border-inline-end:1px solid var(--border); overflow:auto; padding:12px; background:#111a2e; display:flex; flex-direction:column; gap:10px; position:sticky; inset-block-start:58px; block-size:calc(100dvh - 58px); transition:margin-inline-start .2s ease; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .layout { flex:1; display:flex; min-height:0; position:relative; }
+  aside.sidebar { inline-size:min(300px, 85vw); flex-shrink:0; border-inline-end:1px solid var(--border); overflow:auto; padding:12px; background:#111a2e; display:flex; flex-direction:column; gap:10px; transition:margin-inline-start .2s ease, transform .2s ease; }
   body.sb-collapsed aside.sidebar { margin-inline-start:-300px; }
+  .sb-backdrop { display:none; position:fixed; inset:0; z-index:25; background:rgba(2,6,23,.6); }
   @media (prefers-reduced-motion: reduce) { aside.sidebar { transition:none; } }
   .sb-filters { display:flex; flex-direction:column; gap:8px; padding-bottom:10px; border-bottom:1px solid var(--border); }
   .sb-filters input, .sb-filters select { width:100%; }
-  .doc-item { padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; margin-bottom:4px; word-break:break-word; }
+  .doc-item { display:block; width:100%; text-align:left; background:transparent; border:1px solid transparent; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; margin-bottom:4px; word-break:break-word; color:var(--text); }
   .doc-item:hover { background:#1e293b; }
-  .doc-item.active { background:#0369a1; color:#fff; }
-  .doc-sub { font-size:11px; color:var(--muted); }
+  .doc-item.active { background:#0369a1; border-color:#38bdf8; color:#fff; }
+  .doc-sub { font-size:11px; color:var(--muted); margin-top:2px; }
   .doc-item.active .doc-sub { color:#bae6fd; }
-  main { overflow:auto; padding:24px 32px; }
-  pre { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:14px; overflow:auto; white-space:pre-wrap; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; line-height:1.5; }
+  main { flex:1; min-width:0; overflow:auto; padding:clamp(14px, 3vw, 24px) clamp(14px, 4vw, 32px); }
+  pre { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:14px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; line-height:1.5; }
+  .doc-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border); }
+  .doc-head h2 { margin:0; font-size:20px; }
+  .doc-meta-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  .author-pill { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; background:rgba(56,189,248,.12); border:1px solid rgba(56,189,248,.35); color:#7dd3fc; }
+  .view-toggle { display:flex; gap:6px; }
+  .view-toggle button.active { background:rgba(56,189,248,.15); border-color:var(--accent); color:#7dd3fc; }
+  .md-body { max-width:860px; font-size:14px; line-height:1.65; color:var(--text); }
+  .md-body h1, .md-body h2, .md-body h3 { margin:20px 0 10px; line-height:1.3; color:#f8fafc; }
+  .md-body h1 { font-size:22px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+  .md-body h2 { font-size:18px; color:#7dd3fc; }
+  .md-body h3 { font-size:15px; }
+  .md-body p { margin:8px 0; }
+  .md-body ul { margin:6px 0 12px; padding-left:22px; }
+  .md-body li { margin:3px 0; }
+  .md-body code { background:#0b1220; border:1px solid var(--border); border-radius:4px; padding:1px 5px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; color:#bae6fd; }
+  .md-body pre code { border:0; padding:0; background:transparent; color:var(--text); }
+  .md-body blockquote { margin:10px 0; padding:8px 14px; border-left:3px solid var(--accent); background:rgba(56,189,248,.06); color:var(--muted); border-radius:0 6px 6px 0; }
+  .md-body hr { border:0; border-top:1px solid var(--border); margin:16px 0; }
   .empty { color:var(--muted); padding:24px; }
-  @media (max-width: 780px) { .layout { grid-template-columns:1fr; grid-template-rows:220px 1fr; } }
+  @media (max-width: 860px) {
+    aside.sidebar { position:fixed; inset-block:0; inset-inline-start:0; block-size:100dvh; z-index:30; margin-inline-start:0; box-shadow:4px 0 24px rgba(0,0,0,.5); transform:translateX(0); padding-top:max(12px, env(safe-area-inset-top, 0px)); }
+    body.sb-collapsed aside.sidebar { margin-inline-start:0; transform:translateX(-100%); pointer-events:none; }
+    body:not(.sb-collapsed) .sb-backdrop { display:block; }
+  }
+  @media (pointer: coarse) {
+    button, input, select { min-block-size:44px; }
+    #btn-sb { min-inline-size:44px; }
+    input, select { font-size:16px; }
+  }
 </style>
 </head>
 <body>
@@ -259,7 +289,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   <div class="hdr-left">
     <button id="btn-sb" onclick="const c=document.body.classList.toggle('sb-collapsed');this.setAttribute('aria-expanded',String(!c))" aria-expanded="true" aria-controls="sidebar" aria-label="Toggle sidebar">&#9776;</button>
     <div>
-      <h1>AI-KIT Shared Team Docs</h1>
+      <h1>HARNKIT Shared Team Docs</h1>
       <div class="meta" id="meta"></div>
     </div>
   </div>
@@ -268,6 +298,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   </div>
 </header>
 <div class="layout">
+  <div class="sb-backdrop" onclick="document.body.classList.add('sb-collapsed');document.getElementById('btn-sb').setAttribute('aria-expanded','false')" aria-hidden="true"></div>
   <aside id="sidebar" class="sidebar" aria-label="Document filters">
     <div class="sb-filters">
       <input id="q" type="text" placeholder="Cerca nei file condivisi..." />
@@ -289,8 +320,45 @@ let DOCS = INIT.docs || [];
 let CURRENT_DOCS = [];
 let INFO = INIT.info || {};
 let ACTIVE = DOCS.length ? DOCS[0].path : null;
+let VIEW_MODE = 'rendered';
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function inlineMd(escaped) {
+  return escaped
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+}
+function renderMarkdown(raw) {
+  const cleaned = String(raw || '').replace(/^\s*<!--\s*ai-kit:author="[^"]*"\s*-->\s*\r?\n?/gm, '');
+  const lines = cleaned.replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inCode = false, codeBuf = [], inList = false;
+  const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+  for (const line of lines) {
+    if (line.trimStart().startsWith('```')) {
+      closeList();
+      if (inCode) { out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>'); codeBuf = []; inCode = false; }
+      else { inCode = true; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    const t = line.trim();
+    if (!t) { closeList(); continue; }
+    if (/^-{3,}$/.test(t) || /^\*{3,}$/.test(t)) { closeList(); out.push('<hr>'); continue; }
+    const h = line.match(/^(#{1,3})\s+(.*)$/);
+    if (h) { closeList(); const lvl = h[1].length; out.push(`<h${lvl}>${inlineMd(esc(h[2]))}</h${lvl}>`); continue; }
+    if (line.startsWith('> ')) { closeList(); out.push(`<blockquote>${inlineMd(esc(line.slice(2)))}</blockquote>`); continue; }
+    const li = line.match(/^\s*[-*]\s+(.*)$/);
+    if (li) { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${inlineMd(esc(li[1]))}</li>`); continue; }
+    closeList();
+    out.push(`<p>${inlineMd(esc(line))}</p>`);
+  }
+  closeList();
+  if (inCode) out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>');
+  return out.join('\n');
+}
+function setViewMode(mode) { VIEW_MODE = mode; render(); }
 function populateFolders() {
   const pSel = document.getElementById('projectFilter');
   const pPrev = pSel.value || 'all';
@@ -314,7 +382,11 @@ function populateFolders() {
   aSel.value = authors.includes(aPrev) ? aPrev : 'all';
 }
 function render() {
-  document.getElementById('meta').textContent = `${DOCS.length} file · branch ${INFO.branch || 'main'} · ${INFO.docs_root || 'non configurato'}`;
+  const notCfg = LANG === 'it' ? 'non configurato' : 'not configured';
+  const linesWord = LANG === 'it' ? 'righe' : 'lines';
+  const noDocsFound = LANG === 'it' ? 'Nessun documento trovato.' : 'No documents found.';
+  const noDocAvail = LANG === 'it' ? 'Nessun documento disponibile.' : 'No document available.';
+  document.getElementById('meta').textContent = `${DOCS.length} file · branch ${INFO.branch || 'main'} · ${INFO.docs_root || notCfg}`;
   const q = document.getElementById('q').value.trim().toLowerCase();
   const pr = document.getElementById('projectFilter').value;
   const fld = document.getElementById('folderFilter').value;
@@ -333,17 +405,32 @@ function render() {
   list.innerHTML = filtered.map((d, i) => {
     const cls = d.path === ACTIVE ? 'doc-item active' : 'doc-item';
     const aText = (d.authors || []).join(', ');
-    return `<div class="${cls}" onclick="selectDoc(${i})"><div>${esc(d.path)}</div><div class="doc-sub">${d.lines} righe · ${d.size} B · ${esc(aText)}</div></div>`;
-  }).join('') || '<div class="empty">Nessun documento trovato.</div>';
+    return `<button type="button" class="${cls}" onclick="selectDoc(${i})"><div>${esc(d.path)}</div><div class="doc-sub">${d.lines} ${linesWord} · ${d.size} B · ${esc(aText)}</div></button>`;
+  }).join('') || `<div class="empty">${noDocsFound}</div>`;
   const cur = filtered.find(d => d.path === ACTIVE) || filtered[0];
   if (cur) {
     ACTIVE = cur.path;
-    const curAuth = (cur.authors || []).join(', ');
-    document.getElementById('viewer').innerHTML = `<h2>${esc(cur.path)}</h2><div class="meta" style="margin-bottom:10px">Account: ${esc(curAuth)}</div><pre>${esc(cur.content)}</pre>`;
+    const pills = (cur.authors || ['unknown']).map(a => `<span class="author-pill">${esc(a)}</span>`).join('');
+    const displayContent = String(cur.content || '').replace(/^\s*<!--\s*ai-kit:author="[^"]*"\s*-->\s*\r?\n?/gm, '');
+    const bodyHtml = VIEW_MODE === 'raw' ? `<pre>${esc(displayContent)}</pre>` : `<div class="md-body">${renderMarkdown(cur.content)}</div>`;
+    const rAct = VIEW_MODE === 'rendered' ? 'active' : '';
+    const wAct = VIEW_MODE === 'raw' ? 'active' : '';
+    document.getElementById('viewer').innerHTML =
+      `<div class="doc-head"><div><h2>${esc(cur.path)}</h2><div class="doc-meta-row">${pills}</div></div>` +
+      `<div class="view-toggle" role="group" aria-label="View mode">` +
+      `<button type="button" class="${rAct}" aria-pressed="${VIEW_MODE === 'rendered'}" onclick="setViewMode('rendered')">Rendered</button>` +
+      `<button type="button" class="${wAct}" aria-pressed="${VIEW_MODE === 'raw'}" onclick="setViewMode('raw')">Raw</button>` +
+      `</div></div>${bodyHtml}`;
   } else {
-    document.getElementById('viewer').innerHTML = '<div class="empty">Nessun documento disponibile.</div>';
+    document.getElementById('viewer').innerHTML = `<div class="empty">${noDocAvail}</div>`;
   }
 }
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && window.matchMedia('(max-width: 860px)').matches && !document.body.classList.contains('sb-collapsed')) {
+    document.body.classList.add('sb-collapsed');
+    document.getElementById('btn-sb').setAttribute('aria-expanded', 'false');
+  }
+});
 function selectDoc(idx) { const d = CURRENT_DOCS[idx]; if (d) { ACTIVE = d.path; render(); } }
 async function pullRepo() {
   const res = await fetch('/api/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

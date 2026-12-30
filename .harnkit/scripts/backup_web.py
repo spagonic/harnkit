@@ -194,9 +194,13 @@ HTML_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>AI-KIT Backup Manager</title>
+<meta name="color-scheme" content="dark" />
+<title>HARNKIT Backup Manager</title>
 <style>
   :root {
+    color-scheme: dark;
+    accent-color: #38bdf8;
+    scrollbar-color: #334155 #0b1220;
     --bg: #0f172a; --panel: #1e293b; --border: #334155;
     --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
     --danger: #ef4444; --warn: #f59e0b; --ok: #22c55e;
@@ -218,7 +222,8 @@ HTML_TEMPLATE = r"""<!doctype html>
   .f-group input, .f-group select { inline-size: 100%; }
   .sb-sep { border-top: 1px solid var(--border); margin: 4px 0; }
   main { flex: 1; min-inline-size: 0; padding: clamp(12px, 3vw, 20px) clamp(12px, 3vw, 24px); }
-  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: calc(100dvh - 140px); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); -webkit-overflow-scrolling: touch; }
+  .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: calc(100dvh - 140px); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); -webkit-overflow-scrolling: touch; container-type: inline-size; }
+  button:focus-visible, input:focus-visible, select:focus-visible, .table-wrapper:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   thead { position: sticky; top: 0; z-index: 2; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; align-items: center; }
   input, select, button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
@@ -239,7 +244,7 @@ HTML_TEMPLATE = r"""<!doctype html>
     #btn-sb { min-inline-size: 44px; }
     input, select { font-size: 16px; }
   }
-  table { width: 100%; border-collapse: collapse; background: var(--panel); }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--panel); font-variant-numeric: tabular-nums; }
   th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
   th { position: sticky; top: 0; z-index: 2; background: #162032; color: var(--muted); font-weight: 600; white-space: nowrap; }
   th.sortable { cursor: pointer; user-select: none; }
@@ -253,7 +258,10 @@ HTML_TEMPLATE = r"""<!doctype html>
   .b-local { background: #065f46; color: #6ee7b7; }
   .b-skills { background: #581c87; color: #d8b4fe; }
   .b-old { background: #78350f; color: #fcd34d; margin-left: 6px; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  td .mono { white-space: normal; }
+  td.nowrap { white-space: nowrap; }
+  .stats b { font-variant-numeric: tabular-nums; }
   .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); align-items: center; justify-content: center; padding: 24px; }
   .modal.open { display: flex; }
   .modal-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; max-width: 820px; width: 100%; max-height: 80vh; display: flex; flex-direction: column; }
@@ -266,61 +274,61 @@ HTML_TEMPLATE = r"""<!doctype html>
 <header>
   <div class="hdr-left">
     <button id="btn-sb" onclick="const c=document.body.classList.toggle('sb-collapsed');this.setAttribute('aria-expanded',String(!c))" aria-expanded="true" aria-controls="sidebar" aria-label="Toggle filters">&#9776;</button>
-    <h1>AI-KIT Backup Manager</h1>
+    <h1>HARNKIT Backup Manager</h1>
   </div>
   <div class="stats">
-    <span>Totale: <b id="st-count">0</b></span>
-    <span>Spazio: <b id="st-size">0 B</b></span>
-    <span>Selezionati: <b id="st-sel">0</b></span>
+    <span><span id="lbl-st-count">Total</span>: <b id="st-count">0</b></span>
+    <span><span id="lbl-st-size">Size</span>: <b id="st-size">0 B</b></span>
+    <span><span id="lbl-st-sel">Selected</span>: <b id="st-sel">0</b></span>
   </div>
 </header>
 <div class="shell">
   <div class="sb-backdrop" onclick="document.body.classList.add('sb-collapsed');document.getElementById('btn-sb').setAttribute('aria-expanded','false')" aria-hidden="true"></div>
   <aside id="sidebar" class="sidebar" aria-label="Filters">
     <div class="f-group">
-      <label for="q">Search</label>
-      <input id="q" type="text" placeholder="Cerca per progetto, motivo, path, timestamp..." />
+      <label id="lbl-q" for="q">Search</label>
+      <input id="q" type="text" placeholder="Search by project, reason, path, timestamp..." />
     </div>
     <div class="f-group">
-      <label for="scope">Scope</label>
+      <label id="lbl-scope" for="scope">Scope</label>
       <select id="scope">
-        <option value="all">Tutti gli scope</option>
+        <option value="all">All scopes</option>
         <option value="global">Global (~/.ai-kit-backups)</option>
         <option value="local">Local (.ai-kit-backup)</option>
         <option value="skills">Skills (skills-*)</option>
       </select>
     </div>
     <div class="f-group">
-      <label for="projectFilter">Project</label>
+      <label id="lbl-project" for="projectFilter">Project</label>
       <select id="projectFilter"><option value="all">All projects</option></select>
     </div>
     <div class="f-group">
-      <label for="minAge">Min age (days)</label>
+      <label id="lbl-minAge" for="minAge">Min age (days)</label>
       <input id="minAge" type="number" min="0" value="0" />
     </div>
-    <button onclick="resetFilters()">Reset filters</button>
+    <button id="btn-reset" onclick="resetFilters()">Reset filters</button>
     <div class="sb-sep"></div>
-    <button onclick="selectOld()">Seleziona &gt; 7gg</button>
-    <button class="danger" onclick="pruneOlder()">Purge &gt; N gg</button>
+    <button id="btn-sel-old" onclick="selectOld()">Select &gt; 7d</button>
+    <button id="btn-prune-old" class="danger" onclick="pruneOlder()">Purge &gt; N d</button>
   </aside>
   <main>
     <div id="msg" class="msg"></div>
     <div class="toolbar">
-      <button onclick="selectAllVisible()">Seleziona visibili</button>
-      <button class="danger" onclick="purgeSelected()">Purge selezionati</button>
+      <button id="btn-sel-vis" onclick="selectAllVisible()">Select visible</button>
+      <button id="btn-purge-sel" class="danger" onclick="purgeSelected()">Purge selected</button>
     </div>
     <div class="table-wrapper" tabindex="0" role="region" aria-label="Backups">
     <table>
     <thead>
       <tr>
-        <th><input id="chkAll" type="checkbox" onchange="toggleAll(this.checked)" /></th>
-        <th class="sortable" data-sort="scope" onclick="toggleSort('scope')">Scope<span class="sort-ind">⇅</span></th>
-        <th class="sortable" data-sort="project_name" onclick="toggleSort('project_name')">Progetto<span class="sort-ind">⇅</span></th>
-        <th class="sortable active" data-sort="created_at" onclick="toggleSort('created_at')">Creato<span class="sort-ind">▼</span></th>
-        <th class="sortable" data-sort="age_days" onclick="toggleSort('age_days')">Età<span class="sort-ind">⇅</span></th>
-        <th class="sortable" data-sort="reason" onclick="toggleSort('reason')">Motivo<span class="sort-ind">⇅</span></th>
-        <th class="sortable" data-sort="size_bytes" onclick="toggleSort('size_bytes')">File / Dimensione<span class="sort-ind">⇅</span></th>
-        <th>Azioni</th>
+        <th><input id="chkAll" type="checkbox" onchange="toggleAll(this.checked)" aria-label="Select all" /></th>
+        <th class="sortable" data-sort="scope" onclick="toggleSort('scope')"><span id="th-scope">Scope</span><span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="project_name" onclick="toggleSort('project_name')"><span id="th-proj">Project</span><span class="sort-ind">⇅</span></th>
+        <th class="sortable active" data-sort="created_at" onclick="toggleSort('created_at')"><span id="th-created">Created</span><span class="sort-ind">▼</span></th>
+        <th class="sortable" data-sort="age_days" onclick="toggleSort('age_days')"><span id="th-age">Age</span><span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="reason" onclick="toggleSort('reason')"><span id="th-reason">Reason</span><span class="sort-ind">⇅</span></th>
+        <th class="sortable" data-sort="size_bytes" onclick="toggleSort('size_bytes')"><span id="th-size">Files / Size</span><span class="sort-ind">⇅</span></th>
+        <th id="th-actions">Actions</th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -331,8 +339,8 @@ HTML_TEMPLATE = r"""<!doctype html>
 <div id="modal" class="modal" onclick="if(event.target===this)closeModal()">
   <div class="modal-card">
     <div class="modal-head">
-      <b id="modal-title">Contenuto backup</b>
-      <button onclick="closeModal()">Chiudi</button>
+      <b id="modal-title">Backup contents</b>
+      <button id="modal-close-btn" onclick="closeModal()">Close</button>
     </div>
     <div id="modal-body" class="modal-body"></div>
   </div>
@@ -342,9 +350,14 @@ const STATIC_DATA = __INITIAL_DATA__;
 const LANG = STATIC_DATA.lang || 'en';
 const I18N = {
   en: {
-    search: 'Search by project, reason, path, timestamp...',
-    all: 'All scopes', selVis: 'Select visible', selOld: 'Select > 7d',
+    total: 'Total', size: 'Size', selected: 'Selected',
+    lblSearch: 'Search', search: 'Search by project, reason, path, timestamp...',
+    lblScope: 'Scope', all: 'All scopes', lblProject: 'Project', lblMinAge: 'Min age (days)',
+    reset: 'Reset filters', selVis: 'Select visible', selOld: 'Select > 7d',
     purgeSel: 'Purge selected', pruneOld: 'Purge > N d', files: 'Files',
+    thScope: 'Scope', thProj: 'Project', thCreated: 'Created', thAge: 'Age',
+    thReason: 'Reason', thSize: 'Files / Size', thActions: 'Actions',
+    modalTitle: 'Backup contents', close: 'Close', ageUnit: 'd', fileWord: 'file(s)',
     empty: 'Empty', noneSel: 'No backups selected.',
     confirmPurge: n => `Permanently delete ${n} selected backup(s)?`,
     confirmPrune: (sc, d) => `Delete all backups (scope=${sc}) older than ${d} days?`,
@@ -352,9 +365,14 @@ const I18N = {
     prunedMsg: (n, sz) => `Prune complete: removed ${n} backup(s), freed ${sz}.`,
   },
   it: {
-    search: 'Cerca per progetto, motivo, path, timestamp...',
-    all: 'Tutti gli scope', selVis: 'Seleziona visibili', selOld: 'Seleziona > 7gg',
-    purgeSel: 'Purge selezionati', pruneOld: 'Purge > N gg', files: 'File',
+    total: 'Totale', size: 'Dimensione', selected: 'Selezionati',
+    lblSearch: 'Ricerca', search: 'Cerca per progetto, motivo, path, timestamp...',
+    lblScope: 'Scope', all: 'Tutti gli scope', lblProject: 'Progetto', lblMinAge: 'Età min (giorni)',
+    reset: 'Reset filtri', selVis: 'Seleziona visibili', selOld: 'Seleziona > 7g',
+    purgeSel: 'Purge selezionati', pruneOld: 'Purge > N g', files: 'File',
+    thScope: 'Scope', thProj: 'Progetto', thCreated: 'Creato', thAge: 'Età',
+    thReason: 'Motivo', thSize: 'File / Dimensione', thActions: 'Azioni',
+    modalTitle: 'Contenuto backup', close: 'Chiudi', ageUnit: 'g', fileWord: 'file',
     empty: 'Vuoto', noneSel: 'Nessun backup selezionato.',
     confirmPurge: n => `Eliminare definitivamente ${n} backup selezionati?`,
     confirmPrune: (sc, d) => `Eliminare tutti i backup (scope=${sc}) con età >= ${d} giorni?`,
@@ -362,8 +380,18 @@ const I18N = {
     prunedMsg: (n, sz) => `Prune completato: rimossi ${n} backup, liberati ${sz}.`,
   }
 }[LANG] || {};
-document.getElementById('q').placeholder = I18N.search;
-document.querySelector('#scope option[value="all"]').textContent = I18N.all;
+(function applyI18n(){
+  const set = (id, v) => { const el = document.getElementById(id); if (el && v) el.textContent = v; };
+  set('lbl-st-count', I18N.total); set('lbl-st-size', I18N.size); set('lbl-st-sel', I18N.selected);
+  set('lbl-q', I18N.lblSearch); document.getElementById('q').placeholder = I18N.search;
+  set('lbl-scope', I18N.lblScope); document.querySelector('#scope option[value="all"]').textContent = I18N.all;
+  set('lbl-project', I18N.lblProject); set('lbl-minAge', I18N.lblMinAge);
+  set('btn-reset', I18N.reset); set('btn-sel-old', I18N.selOld); set('btn-prune-old', I18N.pruneOld);
+  set('btn-sel-vis', I18N.selVis); set('btn-purge-sel', I18N.purgeSel);
+  set('th-scope', I18N.thScope); set('th-proj', I18N.thProj); set('th-created', I18N.thCreated);
+  set('th-age', I18N.thAge); set('th-reason', I18N.thReason); set('th-size', I18N.thSize);
+  set('th-actions', I18N.thActions); set('modal-title', I18N.modalTitle); set('modal-close-btn', I18N.close);
+})();
 let BACKUPS = STATIC_DATA.backups || [];
 let CURRENT_LIST = [];
 let SORT_KEY = 'created_at';
@@ -444,16 +472,16 @@ function render() {
   const tbody = document.getElementById('rows');
   tbody.innerHTML = list.map((b, i) => {
     const chk = SELECTED.has(b.path) ? 'checked' : '';
-    const oldBadge = b.age_days >= 7 ? '<span class="badge b-old">&gt;7gg</span>' : '';
+    const oldBadge = b.age_days >= 7 ? `<span class="badge b-old">&gt;7${I18N.ageUnit || 'd'}</span>` : '';
     return `<tr>
       <td><input type="checkbox" ${chk} onchange="toggleOne(${i}, this.checked)" /></td>
       <td><span class="badge b-${esc(b.scope)}">${esc(b.scope)}</span></td>
       <td><b>${esc(b.project_name)}</b><div class="mono">${esc(b.path)}</div></td>
-      <td>${esc(b.created_at)}</td>
-      <td>${b.age_days.toFixed(1)} gg${oldBadge}</td>
+      <td class="nowrap">${esc(b.created_at)}</td>
+      <td class="nowrap">${b.age_days.toFixed(1)} ${I18N.ageUnit || 'd'}${oldBadge}</td>
       <td>${esc(b.reason || '—')}</td>
-      <td>${b.files_count} file · ${fmtBytes(b.size_bytes)}</td>
-      <td><button onclick="inspectBackup(${i})">File</button></td>
+      <td class="nowrap">${b.files_count} ${I18N.fileWord || 'file(s)'} · ${fmtBytes(b.size_bytes)}</td>
+      <td><button onclick="inspectBackup(${i})">${I18N.files || 'Files'}</button></td>
     </tr>`;
   }).join('');
   document.getElementById('st-count').textContent = list.length;

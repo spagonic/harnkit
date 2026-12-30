@@ -185,7 +185,7 @@ class AIKitEnterpriseTests(unittest.TestCase):
                 [sys.executable, str(ROOT / "harnkit" / "resources" / "backup_web.py"), "--project", str(proj), "--backup-root", str(bk_root), "--export-html", str(html_out)],
                 capture_output=True, text=True, check=True,
             )
-            self.assertIn("AI-KIT Backup Manager", html_out.read_text(encoding="utf-8"))
+            self.assertIn("HARNKIT Backup Manager", html_out.read_text(encoding="utf-8"))
 
     def test_03_ltm_delete_harmonize_and_web_api(self) -> None:
         setup_py = ROOT / "harnkit" / "scripts" / "ai_kit_setup.py"
